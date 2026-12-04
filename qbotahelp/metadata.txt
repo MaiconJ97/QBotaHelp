@@ -1,7 +1,7 @@
 [general]
 name=QBotaHelp
 description=Complemento de QGIS basado en BotaHelp para planificar pasadas, maniobras en cabeceras y cobertura agrícola.
-version=0.2.25
+version=0.2.26
 qgisMinimumVersion=4.2
 author=Maicon Marcarini
 email=

@@ -223,47 +223,98 @@ def _tangent_shoulders(guide, center, reach, radius, side, min_cut, max_cut, *, 
                 yield cut, arc, heading
 
 
-def compact_axis_loops(origin, destination, profile, original, openings, min_cut, max_cut, check):
-    """Try shorter supported loops with independent tangencies on the real guides."""
-    def opening_error(curve):
-        targets = tuple(max(requested, required) for requested, required in zip(openings, curve.passage_openings))
-        return sum((actual - target) ** 2 for actual, target in zip((curve.left, curve.right), targets))
+def _opening_targets(openings, passage_openings, from_passes):
+    if from_passes:
+        return tuple(target + required for target, required in zip(openings, passage_openings))
+    return tuple(max(target, required) for target, required in zip(openings, passage_openings))
 
-    departure, crown = original.arcs[:2]
-    radius, side = departure.radius, departure.direction
+
+def opening_error(curve, openings, *, from_passes=False):
+    if openings is None:
+        return 0.0
+    targets = _opening_targets(openings, curve.passage_openings, from_passes)
+    return sum((actual - target) ** 2 for actual, target in zip((curve.left, curve.right), targets))
+
+
+def _supported_crowns(outgoing, destination, profile, circles, radius, side, min_cut, max_cuts, check):
     lateral = profile.heading.left()
-    across = (crown.center - profile.origin).dot(lateral)
-    max_error = opening_error(original) + 0.000001
-    outgoing = origin.reverse()
-    # Start near the crown that already fits the requested width.
-    offsets = tuple(radius * index / 40 for index in range(-8, 9))
-    candidates = []
-    for lateral_offset, radial_offset in product(offsets, repeat=2):
+    for across, crown_radius in circles:
         check()
-        crown_radius = crown.radius + radial_offset
         if crown_radius < radius:
             continue
-        support = profile.crown_support(across + lateral_offset, crown_radius)
+        support = profile.crown_support(across, crown_radius)
         if support is None:
             continue
         depth, point = support
-        center = profile.origin + lateral * (across + lateral_offset) + profile.heading * depth
+        center = profile.origin + lateral * across + profile.heading * depth
         reach = radius + crown_radius
-        starts = _tangent_shoulders(outgoing, center, reach, radius, side, min_cut, max_cut, departure=True)
-        ends = _tangent_shoulders(destination, center, reach, radius, side, min_cut, max_cut, departure=False)
+        starts = _tangent_shoulders(outgoing, center, reach, radius, side, min_cut, max_cuts[0], departure=True)
+        ends = _tangent_shoulders(destination, center, reach, radius, side, min_cut, max_cuts[1], departure=False)
         for (from_trim, first, heading), (to_trim, last, _) in product(starts, ends):
             middle = Arc(center, crown_radius, first.end, last.start, -side)
             if middle.sweep < pi - EPS or not _angle_on_arc(middle, point - center):
                 continue
             right = heading.left() * -1
-            if (first.end - first.start).dot(right) * side >= -EPS:
-                continue
             span = (last.end - first.start).dot(right)
+            if (first.end - first.start).dot(right) * side >= -EPS or span * side < -EPS:
+                continue
             curve = _measure((first, middle, last), crown_radius, first.start, last.end, right,
                              (max(0.0, -span), max(0.0, span)))
-            if curve.length < original.length - EPS and opening_error(curve) <= max_error:
-                candidates.append((curve, from_trim, to_trim, point))
-    yield from sorted(candidates, key=lambda item: (item[0].length, item[2], item[1]))
+            yield curve, from_trim, to_trim, point
+
+
+def circle_first_loops(origin, destination, headland, radius, min_cut, openings, check, *, from_passes=False):
+    """Place the central circle against the headland before fitting the guide junctions."""
+    outgoing = origin.reverse()
+    span = (destination.points[0] - outgoing.points[0]).norm()
+    reach = 2 * (span + 2 * radius)
+    limits = tuple(min(line.length - 2 * EPS, min_cut + reach) for line in (outgoing, destination))
+    if min(limits) < min_cut:
+        return
+    requested = openings or (radius * 0.2,) * 2
+    destination_tip = destination.point(min_cut)
+    visited = set()
+    # For an acute approach, the guide direction farther back can give a better frame for the circle.
+    for approaches, offset_steps in (((0, 1, 3), 5), ((5, 10), 12)):
+        offsets = tuple(radius * index / 10 for index in range(-offset_steps, offset_steps + 1))
+        stations = {min(limits[0], min_cut + radius * step) for step in approaches} - visited
+        visited.update(stations)
+        candidates = []
+        for station in sorted(stations):
+            anchor = outgoing.point(station)
+            heading = outgoing.heading(station, False) * -1
+            profile = HeadlandProfile(headland, anchor, heading)
+            across = (destination_tip - anchor).dot(heading.left())
+            required = max(0.0, across), max(0.0, -across)
+            left, right = _opening_targets(requested, required, from_passes)
+            center = (left - right) / 2
+            crown_radius = max(radius, (left + right) / 2)
+            centers = tuple(center + offset for offset in offsets)
+            radii = sorted({radius, *(crown_radius + offset for offset in offsets)})
+            sides = (-1, 1) if abs(across) <= EPS else (-1,) if across > 0 else (1,)
+            for side in sides:
+                for candidate in _supported_crowns(outgoing, destination, profile, product(centers, radii),
+                                                    radius, side, min_cut, limits, check):
+                    curve, from_trim, to_trim, _ = candidate
+                    error = opening_error(curve, openings, from_passes=from_passes)
+                    candidates.append(((round(error, 6), curve.length, to_trim, from_trim), profile, candidate))
+        for _, profile, candidate in sorted(candidates, key=lambda item: item[0]):
+            yield profile, candidate
+
+
+def compact_axis_loops(origin, destination, profile, original, openings, min_cut, max_cut, check):
+    """Try shorter supported loops with independent tangencies on the real guides."""
+    departure, crown = original.arcs[:2]
+    radius, side = departure.radius, departure.direction
+    across = (crown.center - profile.origin).dot(profile.heading.left())
+    max_error = opening_error(original, openings) + 0.000001
+    offsets = tuple(radius * index / 40 for index in range(-8, 9))
+    circles = product((across + offset for offset in offsets), (crown.radius + offset for offset in offsets))
+    candidates = _supported_crowns(origin.reverse(), destination, profile, circles, radius, side, min_cut,
+                                    (max_cut, max_cut), check)
+    shorter = (item for item in candidates
+               if item[0].length < original.length - EPS and opening_error(item[0], openings) <= max_error)
+    yield from sorted(shorter, key=lambda item: (item[0].length, item[2], item[1]))
 
 
 def points_with_crown_contact(curve, spacing, contact):
@@ -288,10 +339,7 @@ def find_loop(start, heading, end, arrival, radius, spacing, openings, allowed, 
     # passage lies beyond the requested opening on the opposite side.
     minimum_openings = max(0.0, -across), max(0.0, across)
     requested = openings or (radius * 0.2,) * 2
-    if from_passes:
-        search_openings = tuple(target + necessary for target, necessary in zip(requested, minimum_openings))
-    else:
-        search_openings = tuple(max(target, necessary) for target, necessary in zip(requested, minimum_openings))
+    search_openings = _opening_targets(requested, minimum_openings, from_passes)
     targets = search_openings if openings is not None else None
     size = max(radius, span, sum(search_openings))
     advance = max(3 * radius, 2 * radius + sum(search_openings))

@@ -12,7 +12,7 @@ Mark the field passes and headlands on the map. QBotaHelp draws an editable rout
 | --- | --- |
 | **Simple** | Tangent turns along the headland using the machine profile's minimum turning radius and fillet radii. |
 | **BOTA · Buscar cobertura total** (Aim for full coverage) | Aims to cover the entire turn area. It tries BOTAFILLET first, uses BOTA3 when needed, and reports any remaining gaps. |
-| **Lazo** (Loop) | Offsets the turn to one side and joins the passes tangentially. Set the opening on each side and choose whether the loop touches the headland or starts at the ends of the passes. |
+| **Lazo** (Loop) | Offsets the turn to one side and joins the passes tangentially. With **Sobre la cabecera** (On the headland), it places the circle first and fits each connection separately. You can also start at the ends of the passes and adjust the opening on each side. |
 
 **QBotaHelp manual** connects one pass to a headland using BOTAFILLET or BOTA3. Under **Preferencias** (Preferences), you can save separate machine profiles with their radii, working widths, and maximum spacing between vertices.
 

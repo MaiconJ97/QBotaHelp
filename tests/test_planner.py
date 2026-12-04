@@ -210,6 +210,33 @@ class PlannerTest(unittest.TestCase):
             entry_tangent = (after.start - after.center).left() * (after.direction / after.radius)
             self.assertAlmostEqual(exit_tangent.dot(entry_tangent), 1)
 
+    def test_circle_first_loop_fits_when_an_equal_cut_would_exhaust_the_next_pass(self):
+        slope = -15 / 25
+        first = line((0, -200), (0, 0))
+        last = line((25, -15), (25, -35))
+        headland = ("cabecera", line((-80, -80 * slope), (90, 90 * slope)))
+        passages = Passage("1", first), Passage("2", last)
+        settings = Settings("Lazo", 10, 0.15, loop_cut=0, loop_openings=(5, 5), loop_on_headland=True)
+
+        with patch("qbotahelp.planner.circle_first_loops", return_value=()):
+            self.assertEqual(generate(passages, (headland,), settings).reasons, ("recorte_lazo",))
+        result = generate(passages, (headland,), settings)
+
+        self.assertEqual(result.reasons, ("",))
+        turn, = result.maneuvers
+        first_arc, circle, last_arc = turn.loop.arcs
+        self.assertEqual((first_arc.radius, last_arc.radius), (10, 10))
+        self.assertGreater(circle.sweep, math.pi)
+        self.assertGreater(turn.from_trim, last.length)
+        self.assertLess(turn.to_trim, last.length)
+        self.assertAlmostEqual(max(point.y - point.x * slope for point in turn.points), 0)
+        self.assertEqual(turn.points[-1], result.geometries[1][0])
+        for before, after in pairwise(turn.loop.arcs):
+            self.assertEqual(before.end, after.start)
+            exit_tangent = (before.end - before.center).left() * (before.direction / before.radius)
+            entry_tangent = (after.start - after.center).left() * (after.direction / after.radius)
+            self.assertAlmostEqual(exit_tangent.dot(entry_tangent), 1)
+
     def test_unreachable_openings_do_not_send_the_turn_far_past_the_headland(self):
         origin = line((0, -150), (0, 0))
         destination = line((30, 14), (30, -136))

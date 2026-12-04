@@ -19,9 +19,11 @@ from .headlands import Headlands
 from .loop import (
     HeadlandProfile,
     Loop,
+    circle_first_loops,
     compact_axis_loops,
     compact_headland_loop,
     find_loop,
+    opening_error,
     points_with_crown_contact,
 )
 from .turns import (
@@ -535,6 +537,36 @@ def _supported_loop_placement(origin, destination, profile, placed, settings, bo
 
 
 def _loop_supported_by_headland(origin, destination, headland, settings, boundary, check):
+    from_passes = settings.loop_openings_from_passes
+    openings = settings.loop_openings
+    circle = None
+    rejected_boundary = False
+    for profile, candidate in circle_first_loops(origin, destination, headland, settings.minimum, settings.loop_cut,
+                                                openings, check, from_passes=from_passes):
+        check()
+        placed = _supported_loop_placement(origin, destination, profile, candidate, settings, None)
+        if placed is None:
+            continue
+        if boundary is not None and not _within(as_geometry(placed[1]), boundary):
+            rejected_boundary = True
+            continue
+        circle = placed
+        break
+
+    existing, reason = _loop_from_symmetric_seed(origin, destination, headland, settings, boundary, check)
+    if existing is None:
+        return (circle, "") if circle is not None else (None, "fuera_del_limite" if rejected_boundary else reason)
+    if circle is not None:
+        curve, _, depart, arrive = circle
+        older, _, old_depart, old_arrive = existing
+        if (curve.length < older.length - EPS and depart <= old_depart + EPS and arrive <= old_arrive + EPS
+                and opening_error(curve, openings, from_passes=from_passes)
+                <= opening_error(older, openings, from_passes=from_passes) + 0.000001):
+            return circle, ""
+    return existing, ""
+
+
+def _loop_from_symmetric_seed(origin, destination, headland, settings, boundary, check):
     compact = None
     if settings.loop_openings_from_passes and settings.loop_openings is not None:
         compact = _loop_with_independent_cuts(origin, destination, headland, settings, boundary)

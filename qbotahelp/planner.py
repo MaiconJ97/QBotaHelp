@@ -553,6 +553,9 @@ def _loop_supported_by_headland(origin, destination, headland, settings, boundar
         circle = placed
         break
 
+    if (circle is not None and from_passes and openings is not None
+            and all(abs(actual - desired) <= 0.05 for actual, desired in zip(circle[0].openings(True), openings))):
+        return circle, ""
     existing, reason = _loop_from_symmetric_seed(origin, destination, headland, settings, boundary, check)
     if existing is None:
         return (circle, "") if circle is not None else (None, "fuera_del_limite" if rejected_boundary else reason)

@@ -15,9 +15,12 @@ class Loop:
     right: float
     length: float
     passage_openings: tuple[float, float]
+    extra_openings: tuple[float, float] | None = None
 
     def openings(self, from_passes):
         if from_passes:
+            if self.extra_openings is not None:
+                return self.extra_openings
             return (max(0.0, self.left - self.passage_openings[0]),
                     max(0.0, self.right - self.passage_openings[1]))
         return self.left, self.right
@@ -136,14 +139,22 @@ def _extent(arcs, start, end, axis):
     return min(extremes), max(extremes)
 
 
-def _measure(arcs, radius, start, end, right, passage_openings):
+def _measure(arcs, radius, start, end, right, passage_openings, *, arrival=None):
     length = 0.0
     previous = start
     for arc in arcs:
         length += (arc.start - previous).norm() + arc.radius * arc.sweep
         previous = arc.end
     left, right = _extent(arcs, start, end, right)
-    return Loop(arcs, radius, max(0.0, -left), right, length + (end - previous).norm(), passage_openings)
+    extra = None
+    if arrival is not None:
+        first = arcs[0]
+        departure = (first.start - first.center).left() * (first.direction / first.radius)
+        side = first.direction
+        _, outside_departure = _extent(arcs, start, end, departure.left() * side)
+        _, outside_arrival = _extent(arcs, end, start, arrival.left() * side)
+        extra = (outside_departure, outside_arrival) if side == 1 else (outside_arrival, outside_departure)
+    return Loop(arcs, radius, max(0.0, -left), right, length + (end - previous).norm(), passage_openings, extra)
 
 
 def compact_headland_loop(start, heading, end, arrival, radius, openings, profile):
@@ -193,7 +204,7 @@ def compact_headland_loop(start, heading, end, arrival, radius, openings, profil
                       (first_tangent, first_tangent), (last_tangent, last_tangent))
     if arcs is None or not _angle_on_arc(arcs[1], contact - middle):
         return None
-    curve = _measure(arcs, crown_radius, entry, exit_, lateral, passage_openings)
+    curve = _measure(arcs, crown_radius, entry, exit_, lateral, passage_openings, arrival=arrival)
     if any(abs(actual - requested) > EPS for actual, requested in zip(curve.openings(True), openings)):
         return None
     return curve, from_trim, to_trim, contact
@@ -232,11 +243,11 @@ def _opening_targets(openings, passage_openings, from_passes):
 def opening_error(curve, openings, *, from_passes=False):
     if openings is None:
         return 0.0
-    targets = _opening_targets(openings, curve.passage_openings, from_passes)
-    return sum((actual - target) ** 2 for actual, target in zip((curve.left, curve.right), targets))
+    targets = openings if from_passes else _opening_targets(openings, curve.passage_openings, False)
+    return sum((actual - target) ** 2 for actual, target in zip(curve.openings(from_passes), targets))
 
 
-def _supported_crowns(outgoing, destination, profile, circles, radius, side, min_cut, max_cuts, check):
+def _supported_crowns(outgoing, destination, profile, circles, radius, side, min_cut, max_cuts, check, *, from_passes=False):
     lateral = profile.heading.left()
     for across, crown_radius in circles:
         check()
@@ -250,7 +261,7 @@ def _supported_crowns(outgoing, destination, profile, circles, radius, side, min
         reach = radius + crown_radius
         starts = _tangent_shoulders(outgoing, center, reach, radius, side, min_cut, max_cuts[0], departure=True)
         ends = _tangent_shoulders(destination, center, reach, radius, side, min_cut, max_cuts[1], departure=False)
-        for (from_trim, first, heading), (to_trim, last, _) in product(starts, ends):
+        for (from_trim, first, heading), (to_trim, last, arrival) in product(starts, ends):
             middle = Arc(center, crown_radius, first.end, last.start, -side)
             if middle.sweep < pi - EPS or not _angle_on_arc(middle, point - center):
                 continue
@@ -259,7 +270,7 @@ def _supported_crowns(outgoing, destination, profile, circles, radius, side, min
             if (first.end - first.start).dot(right) * side >= -EPS or span * side < -EPS:
                 continue
             curve = _measure((first, middle, last), crown_radius, first.start, last.end, right,
-                             (max(0.0, -span), max(0.0, span)))
+                             (max(0.0, -span), max(0.0, span)), arrival=arrival if from_passes else None)
             yield curve, from_trim, to_trim, point
 
 
@@ -274,6 +285,25 @@ def circle_first_loops(origin, destination, headland, radius, min_cut, openings,
     requested = openings or (radius * 0.2,) * 2
     destination_tip = destination.point(min_cut)
     visited = set()
+
+    def score(candidate):
+        curve, from_trim, to_trim, _ = candidate
+        error = opening_error(curve, openings, from_passes=from_passes)
+        return round(error, 8), curve.length, to_trim, from_trim
+
+    def refine(profile, candidate):
+        step = radius / 20
+        for _ in range(8):
+            curve = candidate[0]
+            crown = curve.arcs[1]
+            across = (crown.center - profile.origin).dot(profile.heading.left())
+            offsets = (-step, 0, step)
+            circles = ((across + x, crown.radius + y) for x, y in product(offsets, repeat=2) if x or y)
+            nearby = _supported_crowns(outgoing, destination, profile, circles, radius, curve.arcs[0].direction,
+                                       min_cut, limits, check, from_passes=True)
+            candidate = min((candidate, *nearby), key=score)
+            step /= 2
+        return candidate
     # For an acute approach, the guide direction farther back can give a better frame for the circle.
     for approaches, offset_steps in (((0, 1, 3), 5), ((5, 10), 12)):
         offsets = tuple(radius * index / 10 for index in range(-offset_steps, offset_steps + 1))
@@ -294,11 +324,13 @@ def circle_first_loops(origin, destination, headland, radius, min_cut, openings,
             sides = (-1, 1) if abs(across) <= EPS else (-1,) if across > 0 else (1,)
             for side in sides:
                 for candidate in _supported_crowns(outgoing, destination, profile, product(centers, radii),
-                                                    radius, side, min_cut, limits, check):
-                    curve, from_trim, to_trim, _ = candidate
-                    error = opening_error(curve, openings, from_passes=from_passes)
-                    candidates.append(((round(error, 6), curve.length, to_trim, from_trim), profile, candidate))
-        for _, profile, candidate in sorted(candidates, key=lambda item: item[0]):
+                                                    radius, side, min_cut, limits, check, from_passes=from_passes):
+                    candidates.append((profile, candidate))
+        candidates.sort(key=lambda item: score(item[1]))
+        if from_passes and openings is not None:
+            refined = [(profile, refine(profile, candidate)) for profile, candidate in candidates[:6]]
+            candidates = sorted(refined + candidates, key=lambda item: score(item[1]))
+        for profile, candidate in candidates:
             yield profile, candidate
 
 
@@ -364,8 +396,10 @@ def find_loop(start, heading, end, arrival, radius, spacing, openings, allowed, 
             nearest, furthest = _extent(arcs, start, end, heading)
             if nearest < rear - EPS or furthest > front + EPS:
                 continue
-            curve = _measure(arcs, central_radius, start, end, lateral, minimum_openings)
-            error = sum((a - b) ** 2 for a, b in zip((curve.left, curve.right), targets or ()))
+            curve = _measure(arcs, central_radius, start, end, lateral, minimum_openings,
+                             arrival=arrival if from_passes else None)
+            error = (opening_error(curve, openings, from_passes=from_passes) if openings is not None else
+                     sum((a - b) ** 2 for a, b in zip((curve.left, curve.right), targets or ())))
             score = round(error, 6), curve.length
             if score < best_score:
                 ranked.append((score, curve, center))

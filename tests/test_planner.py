@@ -104,6 +104,28 @@ class PlannerTest(unittest.TestCase):
                 self.assertAlmostEqual(max(p.x for p in turn.points), max(0, across) + 10, delta=0.011)
                 self.assertAlmostEqual(max(p.y for p in turn.points), 0)
 
+    def test_two_metre_openings_form_two_tangent_shoulders_on_skew_passes(self):
+        first = line((0, -180), (0, 0))
+        last = line((35, 14), (32, -166))
+        headland = ("cabecera", line((-50, -20), (90, 36)))
+        settings = Settings("Lazo", 10, 0.15, loop_cut=0, loop_openings=(2, 2),
+                            loop_on_headland=True, loop_openings_from_passes=True)
+
+        result = generate((Passage("1", first), Passage("2", last)), (headland,), settings)
+
+        self.assertEqual(result.reasons, ("",))
+        turn, = result.maneuvers
+        departure, crown, arrival = turn.loop.arcs
+        self.assertEqual((departure.end, crown.end), (crown.start, arrival.start))
+        self.assertAlmostEqual(departure.sweep, arrival.sweep, delta=0.02)
+        self.assertGreater(arrival.sweep, 0.3)
+        first_normal = first.heading(first.length - turn.from_trim, True).left()
+        last_normal = last.heading(turn.to_trim, False).left()
+        self.assertAlmostEqual(max((p - turn.points[0]).dot(first_normal) for p in turn.points), 2, delta=0.02)
+        self.assertAlmostEqual(max((p - turn.points[-1]).dot(last_normal) for p in turn.points), 2, delta=0.02)
+        self.assertTrue(all(abs(extra - 2) < 0.01 for extra in turn.actual_loop_openings))
+        self.assertAlmostEqual(max(point.y - 0.4 * point.x for point in turn.points), 0)
+
     def test_loop_respects_the_headland_boundary_and_cut_length(self):
         other = line((8, 0), (8, -150))
         passages = Passage("1", self.a, True), Passage("2", other)

@@ -43,6 +43,8 @@ No painel do QBotaHelp, clique na bandeira em **Preferencias** e selecione **Por
 4. Confira a numeração das passadas e o sentido de trabalho proposto. Use **Marcar início** para escolher a extremidade inicial.
 5. Escolha o perfil da máquina e o modo de manobra. Clique em **Gerar percurso**.
 
+Em **Ajustar conexões**, você pode definir o raio de entrada e o de saída da cabeceira para a manobra selecionada. No BOTAFILLET, o valor é o raio da conexão. No BOTA3, é o raio do arco principal, e a concordância tem um campo próprio.
+
 O QGIS agrupa o percurso editável, as passadas numeradas e as manobras em camadas temporárias. Se faltar uma cabeceira em comum ou a manobra não couber, o QBotaHelp registra o motivo em **Transições pendentes** e continua na próxima passada. Para guardar as camadas, exporte-as para um GeoPackage.
 
 ## Desenvolvimento

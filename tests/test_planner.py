@@ -555,6 +555,21 @@ class PlannerTest(unittest.TestCase):
         self.assertLessEqual(max((b - a).norm() for a, b in pairwise(turn.points)), 0.75 + 1e-7)
         self.assertGreater(result.turn_coverage[0].gap_area, 0)
 
+    def test_automatic_junction_radius_applies_to_the_selected_kind_of_arc(self):
+        header = ("head", line((-200, 0), (340, 0)))
+        passages = (Passage("1", line((75, -150), (0, 0)), False),
+                    Passage("2", line((120, 0), (195, -150)), False))
+        settings = Settings("BOTA", 10, 1, 30, 10, 10, 25, 10, 60)
+        overrides = {0: TurnOverride(JunctionOverride(automatic_radius=14))}
+        target = rectangle(-7.92, -17.92, -7.56, -17.56)
+
+        simple = generate(passages, [header], replace(settings, mode="Simple"), overrides=overrides).maneuvers[0]
+        bota = generate(passages, [header], settings, target, overrides=overrides).maneuvers[0]
+
+        self.assertIsNone(simple.fixed_radius)
+        self.assertEqual(simple.departure_fillet, 14)
+        self.assertEqual((bota.fixed_radius, bota.departure_fillet), (14, 60))
+
     def test_infeasible_manual_fillet_does_not_change_its_radius_or_type(self):
         passages = [Passage("1", self.a, True), Passage("2", self.b)]
         adjustment = TurnOverride(JunctionOverride("fillet", 100), JunctionOverride("fillet", 100))

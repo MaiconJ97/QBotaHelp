@@ -106,8 +106,12 @@ TRANSLATIONS = {
     "Aplicar y recalcular": "Aplicar e recalcular",
     "Automático": "Automático",
     "Tipo": "Tipo",
-    "Radio de concordancia (m)": "Raio de concordância (m)",
-    "Radio del arco BOTA3 (m)": "Raio do arco BOTA3 (m)",
+    "Radio de entrada en la cabecera (m)": "Raio de entrada na cabeceira (m)",
+    "Radio de salida de la cabecera (m)": "Raio de saída da cabeceira (m)",
+    "Radio de giro en el empalme (m)": "Raio de giro na conexão (m)",
+    "Radio de concordancia de BOTA3 (m)": "Raio de concordância do BOTA3 (m)",
+    "En BOTAFILLET ajusta el empalme. En BOTA3 ajusta el arco principal.":
+        "No BOTAFILLET, ajusta o raio da conexão. No BOTA3, ajusta o raio do arco principal.",
     "{error} Abre Configurar parámetros para ajustarlos.":
         "{error} Abra Configurar parâmetros para corrigir os valores.",
     "Calculando el recorrido…": "Calculando o percurso…",

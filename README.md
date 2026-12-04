@@ -43,6 +43,8 @@ Abre el selector con la bandera en **Preferencias** para elegir español o portu
 4. Revisa la numeración y el sentido propuesto. Usa **Marcar inicio** para elegir el extremo inicial.
 5. Elige el perfil de máquina y el modo. Pulsa **Generar recorrido**.
 
+En **Ajustar empalmes**, puedes elegir el radio de entrada y el de salida de la cabecera para el giro seleccionado. En BOTAFILLET es el radio del empalme. En BOTA3 es el radio del arco principal, y la concordancia tiene su propio campo.
+
 QGIS agrupa el recorrido editable, las pasadas numeradas y las maniobras en capas temporales. Si falta una cabecera común o el giro no cabe, QBotaHelp registra el motivo en **Saltos pendientes** y continúa desde la siguiente pasada. Para conservar las capas, expórtalas a un GeoPackage.
 
 ## Desarrollo

@@ -872,8 +872,14 @@ class Panel(QDockWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle(tr("Empalmes del salto {first} → {last}", first=index + 1, last=index + 2))
         layout = QVBoxLayout(dialog)
-        departure = self._junction_fields(layout, tr("Pasada {number} → cabecera", number=index + 1), current.departure)
-        arrival = self._junction_fields(layout, tr("Cabecera → pasada {number}", number=index + 2), current.arrival)
+        departure = self._junction_fields(
+            layout, tr("Pasada {number} → cabecera", number=index + 1), current.departure,
+            radius_label="Radio de entrada en la cabecera (m)",
+        )
+        arrival = self._junction_fields(
+            layout, tr("Cabecera → pasada {number}", number=index + 2), current.arrival,
+            radius_label="Radio de salida de la cabecera (m)",
+        )
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("Aplicar y recalcular"))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
@@ -896,29 +902,38 @@ class Panel(QDockWidget):
         self._sync_controls()
         self.run()
 
-    def _junction_fields(self, layout, label, current):
+    def _junction_fields(self, layout, label, current, *, radius_label="Radio de giro en el empalme (m)"):
         layout.addWidget(QLabel(label))
         form = QFormLayout()
         kind = QComboBox()
         for display, key in (("Automático", "auto"), ("BOTAFILLET", "fillet"), ("BOTA3", "bota3")):
             kind.addItem(tr(display), key)
         kind.setCurrentIndex(kind.findData(current.kind))
-        radius = number_field(current.radius or 0)
+        initial = current.bota_radius if current.kind == "bota3" else current.botafillet_radius
+        radius = number_field(initial or 0)
         radius.setSpecialValueText(tr("Automático"))
-        turn = number_field(current.turn_radius or 0)
-        turn.setSpecialValueText(tr("Automático"))
-        def sync_arc():
-            form.setRowVisible(turn, kind.currentData() == "bota3")
+        radius.setToolTip(tr("En BOTAFILLET ajusta el empalme. En BOTA3 ajusta el arco principal."))
+        fillet = number_field((current.radius or 0) if current.kind == "bota3" else 0)
+        fillet.setSpecialValueText(tr("Automático"))
+
+        def sync_fillet():
+            form.setRowVisible(fillet, kind.currentData() == "bota3")
+
         form.addRow(tr("Tipo"), kind)
-        form.addRow(tr("Radio de concordancia (m)"), radius)
-        form.addRow(tr("Radio del arco BOTA3 (m)"), turn)
-        kind.currentIndexChanged.connect(sync_arc)
-        sync_arc()
+        form.addRow(tr(radius_label), radius)
+        form.addRow(tr("Radio de concordancia de BOTA3 (m)"), fillet)
+        kind.currentIndexChanged.connect(sync_fillet)
+        sync_fillet()
         layout.addLayout(form)
 
         def choice():
             key = kind.currentData()
-            return JunctionOverride(key, radius.value() or None, (turn.value() or None) if key == "bota3" else None)
+            value = radius.value() or None
+            if key == "bota3":
+                return JunctionOverride(key, radius=fillet.value() or None, turn_radius=value)
+            if key == "fillet":
+                return JunctionOverride(key, radius=value)
+            return JunctionOverride(automatic_radius=value)
 
         return choice
 

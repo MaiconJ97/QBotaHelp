@@ -45,6 +45,8 @@ The button names below match the plugin's Spanish interface.
 4. Check the pass numbers and proposed travel direction. Use **Marcar inicio** (Set start) to choose the starting endpoint.
 5. Choose a machine profile and turn mode, then click **Generar recorrido** (Generate route).
 
+Use **Ajustar empalmes** (Adjust connections) to set the headland entry and exit radii for the selected turn. In BOTAFILLET, this sets the radius of the connection. In BOTA3, it sets the main arc radius, and the fillet has its own field.
+
 QGIS groups the editable route, numbered passes and turns into temporary layers. If two passes share no headland or a turn doesn't fit, QBotaHelp records the reason in **Saltos pendientes** (Pending transitions) and continues from the next pass. To keep the layers, export them to a GeoPackage.
 
 ## Development

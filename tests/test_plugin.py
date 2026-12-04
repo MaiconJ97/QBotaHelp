@@ -24,6 +24,7 @@ from qgis.PyQt.QtWidgets import (
     QComboBox,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QLabel,
     QMainWindow,
 )
 
@@ -497,6 +498,50 @@ class PluginTest(unittest.TestCase):
         feature = next(updated.getFeatures())
         self.assertEqual((feature["tipo_salida"], feature["tipo_entrada"]), ("BOTAFILLET", "BOTAFILLET"))
         self.assertEqual((feature["concord_salida_m"], feature["concord_entrada_m"]), (12, 16))
+
+    def test_connection_dialog_adjusts_the_bota3_entry_radius_in_portuguese(self):
+        header = self.layer("Cabeceira", "LineString", "LINESTRING (-200 0,340 0)")
+        guides = self.layer("Passadas", "LineString",
+                            "LINESTRING (75 -150,0 0)", "LINESTRING (120 0,195 -150)")
+        self.canvas.setLayers([header, guides])
+        self.canvas.setExtent(QgsRectangle(-205, -165, 345, 25))
+        self.canvas.refresh()
+        self.panel.start_picking("headers")
+        self.click(-60, 0)
+        self.panel.start_picking("passes")
+        self.click(50, -100)
+        self.click(170, -100)
+        self.panel.start_picking("start")
+        self.click(74, -148)
+        self.configure(minimum=10, width=30, upper=18)
+        flag = next(action for action in self.panel.language_button.menu().actions() if action.data() == "pt_BR")
+        flag.trigger()
+        visible_labels = []
+
+        def edit_dialog():
+            dialog = QApplication.activeModalWidget()
+            departure, arrival = dialog.findChildren(QComboBox)
+            departure.setCurrentIndex(departure.findData("bota3"))
+            arrival.setCurrentIndex(arrival.findData("fillet"))
+            visible_labels.extend(label.text() for label in dialog.findChildren(QLabel) if label.isVisible())
+            entry_radius, entry_fillet, exit_radius, _ = dialog.findChildren(QDoubleSpinBox)
+            entry_radius.setValue(14)
+            entry_fillet.setValue(25)
+            exit_radius.setValue(12)
+            dialog.accept()
+
+        QTimer.singleShot(0, edit_dialog)
+        self.panel.adjust_button.click()
+        self.wait_for_result()
+
+        self.assertIn("Raio de entrada na cabeceira (m)", visible_labels)
+        self.assertIn("Raio de saída da cabeceira (m)", visible_labels)
+        self.assertEqual(visible_labels.count("Raio de concordância do BOTA3 (m)"), 1)
+        feature, = self.results()["Manobras"].getFeatures()
+        self.assertEqual((feature["tipo_salida"], feature["radio_fijo"], feature["concord_salida_m"]),
+                         ("BOTA3", 14, 25))
+        self.assertEqual((feature["tipo_entrada"], feature["concord_entrada_m"]), ("BOTAFILLET", 12))
+        self.assertEqual(self.panel.settings.minimum, 10)
 
     def test_machine_profiles_keep_distinct_settings_and_generate_with_the_active_profile(self):
         def edit_dialog():

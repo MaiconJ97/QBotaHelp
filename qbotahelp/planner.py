@@ -123,11 +123,20 @@ class JunctionOverride:
     kind: str = "auto"
     radius: float | None = None
     turn_radius: float | None = None
+    automatic_radius: float | None = None
+
+    @property
+    def botafillet_radius(self):
+        return self.automatic_radius if self.automatic_radius is not None else self.radius
+
+    @property
+    def bota_radius(self):
+        return self.automatic_radius if self.automatic_radius is not None else self.turn_radius
 
     def validate(self, minimum):
         if self.kind not in {"auto", "fillet", "bota3"}:
             raise ValueError("Tipo de empalme inválido.")
-        for value in (self.radius, self.turn_radius):
+        for value in (self.radius, self.turn_radius, self.automatic_radius):
             if value is not None and (not isfinite(value) or value < minimum):
                 raise ValueError("Los radios de cada empalme deben respetar el mínimo de la máquina.")
 
@@ -268,10 +277,10 @@ def _junction_options(headland, station, guide, angle, settings, override,
                       try_bota, fillet_radius, principal_radii, check, maximum, anchor_shift=0.0):
     options = []
     if override.kind != "bota3":
-        options = _fillet_options(headland, station, guide, angle, settings, override.radius)
+        options = _fillet_options(headland, station, guide, angle, settings, override.botafillet_radius)
     if override.kind == "bota3" or (try_bota and override.kind == "auto"):
         concordance = override.radius or fillet_radius
-        radii = (override.turn_radius,) if override.turn_radius is not None else principal_radii
+        radii = (override.bota_radius,) if override.bota_radius is not None else principal_radii
         for radius in radii:
             check()
             for shift in (0.0, anchor_shift) if anchor_shift else (0.0,):
@@ -369,7 +378,7 @@ def manual_connection(headland, head_pick, guide, guide_pick, settings, override
     headland, station, guide = _manual_arms(headland, head_pick, guide, guide_pick, settings.tolerance)
     angle = junction_angle(headland, station, guide)
     simple = () if override.kind == "bota3" else _fillet_options(headland, station, guide, angle, settings,
-                                                                override.radius)
+                                                                override.botafillet_radius)
 
     def allowed(option):
         return (boundary is None or len(option.points) < 2 or _within(as_geometry(option.points), boundary))
@@ -391,8 +400,8 @@ def manual_connection(headland, head_pick, guide, guide_pick, settings, override
         headland_swath = _swath(headland.points, settings.width)
         if choice is None or gap(choice, choice.guide_station) > AREA_TOLERANCE:
             radii = (settings.fixed,) if toward_headland else settings.radii()
-            if override.turn_radius is not None:
-                radii = (override.turn_radius,)
+            if override.bota_radius is not None:
+                radii = (override.bota_radius,)
             fillets = (override.radius,) if override.radius is not None else settings.fillet_radii()
 
             def options():

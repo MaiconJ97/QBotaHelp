@@ -1,6 +1,6 @@
 """Forward-only tangential loops between two oriented passage endpoints."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise, product
 from math import atan2, pi, sqrt, tau
 
@@ -197,6 +197,82 @@ def compact_headland_loop(start, heading, end, arrival, radius, openings, profil
     if any(abs(actual - requested) > EPS for actual, requested in zip(curve.openings(True), openings)):
         return None
     return curve, from_trim, to_trim, contact
+
+
+def _tangent_shoulders(guide, center, reach, radius, side, min_cut, max_cut, *, departure):
+    for segment in guide.near((min_cut + max_cut) / 2, (max_cut - min_cut) / 2):
+        heading = segment.direction * (-1 if departure else 1)
+        offset = heading.left() * (side * radius)
+        delta = center - segment.start - offset
+        across = abs(delta.cross(segment.direction))
+        if across > reach:
+            continue
+        along = delta.dot(segment.direction)
+        spread = sqrt((reach - across) * (reach + across))
+        for station in (along - spread, along + spread):
+            cut = segment.station + station
+            if not (segment.contains(station) and min_cut <= cut <= max_cut
+                    and (guide.heading(cut, False) - segment.direction).norm() <= EPS):
+                continue
+            anchor = guide.point(cut)
+            shoulder = anchor + offset
+            contact = shoulder + (center - shoulder) * (radius / reach)
+            arc = (Arc(shoulder, radius, anchor, contact, side) if departure else
+                   Arc(shoulder, radius, contact, anchor, side))
+            if (anchor - contact).norm() > EPS and arc.sweep <= pi + EPS:
+                yield cut, arc, heading
+
+
+def compact_axis_loops(origin, destination, profile, original, openings, min_cut, max_cut, check):
+    """Try shorter supported loops with independent tangencies on the real guides."""
+    def opening_error(curve):
+        targets = tuple(max(requested, required) for requested, required in zip(openings, curve.passage_openings))
+        return sum((actual - target) ** 2 for actual, target in zip((curve.left, curve.right), targets))
+
+    departure, crown = original.arcs[:2]
+    radius, side = departure.radius, departure.direction
+    lateral = profile.heading.left()
+    across = (crown.center - profile.origin).dot(lateral)
+    max_error = opening_error(original) + 0.000001
+    outgoing = origin.reverse()
+    # Start near the crown that already fits the requested width.
+    offsets = tuple(radius * index / 40 for index in range(-8, 9))
+    candidates = []
+    for lateral_offset, radial_offset in product(offsets, repeat=2):
+        check()
+        crown_radius = crown.radius + radial_offset
+        if crown_radius < radius:
+            continue
+        support = profile.crown_support(across + lateral_offset, crown_radius)
+        if support is None:
+            continue
+        depth, point = support
+        center = profile.origin + lateral * (across + lateral_offset) + profile.heading * depth
+        reach = radius + crown_radius
+        starts = _tangent_shoulders(outgoing, center, reach, radius, side, min_cut, max_cut, departure=True)
+        ends = _tangent_shoulders(destination, center, reach, radius, side, min_cut, max_cut, departure=False)
+        for (from_trim, first, heading), (to_trim, last, _) in product(starts, ends):
+            middle = Arc(center, crown_radius, first.end, last.start, -side)
+            if middle.sweep < pi - EPS or not _angle_on_arc(middle, point - center):
+                continue
+            right = heading.left() * -1
+            if (first.end - first.start).dot(right) * side >= -EPS:
+                continue
+            span = (last.end - first.start).dot(right)
+            curve = _measure((first, middle, last), crown_radius, first.start, last.end, right,
+                             (max(0.0, -span), max(0.0, span)))
+            if curve.length < original.length - EPS and opening_error(curve) <= max_error:
+                candidates.append((curve, from_trim, to_trim, point))
+    yield from sorted(candidates, key=lambda item: (item[0].length, item[2], item[1]))
+
+
+def points_with_crown_contact(curve, spacing, contact):
+    arcs = [arc.points(spacing) for arc in curve.arcs]
+    crown = curve.arcs[1]
+    if min((contact - crown.start).norm(), (contact - crown.end).norm()) > EPS:
+        arcs[1] = join_points(replace(crown, end=contact).points(spacing),
+                              replace(crown, start=contact).points(spacing))
+    return join_points(*arcs), arcs[1]
 
 
 def find_loop(start, heading, end, arrival, radius, spacing, openings, allowed, check, *, from_passes=False):

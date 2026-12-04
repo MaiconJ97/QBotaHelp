@@ -184,6 +184,32 @@ class PlannerTest(unittest.TestCase):
         required_cut = generate(passages, (headland,), replace(settings, loop_cut=50))
         self.assertGreaterEqual(required_cut.maneuvers[0].to_trim, 50)
 
+    def test_axis_opening_loop_shortens_both_connections_on_a_slanted_headland(self):
+        slope = 18 / 25
+        first = line((0, -200), (0, 0))
+        last = line((25, 18), (21, -182))
+        headland = ("cabecera", line((-125, -125 * slope), (180, 180 * slope)))
+        passages = Passage("1", first), Passage("2", last)
+        settings = Settings("Lazo", 10, 0.15, loop_cut=0, loop_openings=(5, 5), loop_on_headland=True)
+
+        result = generate(passages, (headland,), settings)
+
+        self.assertEqual(result.reasons, ("",))
+        turn, = result.maneuvers
+        self.assertLess(turn.from_trim, 28)
+        self.assertLess(turn.to_trim, 33)
+        self.assertLess(turn.length, 70)
+        self.assertAlmostEqual(turn.actual_loop_openings[0], 5, delta=0.03)
+        self.assertGreaterEqual(turn.actual_loop_openings[1], turn.points[-1].x)
+        self.assertLess(turn.actual_loop_openings[1] - turn.points[-1].x, 0.2)
+        self.assertAlmostEqual(max(point.y - point.x * slope for point in turn.points), 0)
+        self.assertEqual(turn.points[-1], result.geometries[1][0])
+        for before, after in pairwise(turn.loop.arcs):
+            self.assertEqual(before.end, after.start)
+            exit_tangent = (before.end - before.center).left() * (before.direction / before.radius)
+            entry_tangent = (after.start - after.center).left() * (after.direction / after.radius)
+            self.assertAlmostEqual(exit_tangent.dot(entry_tangent), 1)
+
     def test_unreachable_openings_do_not_send_the_turn_far_past_the_headland(self):
         origin = line((0, -150), (0, 0))
         destination = line((30, 14), (30, -136))

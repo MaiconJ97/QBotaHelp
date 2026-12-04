@@ -16,7 +16,14 @@ from .geometry import (
     smooth_headland,
 )
 from .headlands import Headlands
-from .loop import HeadlandProfile, Loop, compact_headland_loop, find_loop
+from .loop import (
+    HeadlandProfile,
+    Loop,
+    compact_axis_loops,
+    compact_headland_loop,
+    find_loop,
+    points_with_crown_contact,
+)
 from .turns import (
     DEFAULT_FILLET_BANDS,
     GUIDE_CLEARANCE,
@@ -497,7 +504,7 @@ def _loop_with_independent_cuts(origin, destination, headland, settings, boundar
     placed = compact_headland_loop(start, heading, end, arrival, settings.minimum, settings.loop_openings, profile)
     if placed is None:
         return None
-    curve, from_trim, to_trim, contact = placed
+    _, from_trim, to_trim, _ = placed
     if not (settings.loop_cut <= from_trim < origin.length - EPS
             and settings.loop_cut <= to_trim < destination.length - EPS):
         return None
@@ -508,15 +515,17 @@ def _loop_with_independent_cuts(origin, destination, headland, settings, boundar
             or (heading - origin.heading(station, True)).norm() > EPS
             or (arrival - destination.heading(to_trim, False)).norm() > EPS):
         return None
-    arcs = [arc.points(settings.vertex_spacing) for arc in curve.arcs]
-    crown_arc = curve.arcs[1]
-    if min((contact - crown_arc.start).norm(), (contact - crown_arc.end).norm()) > EPS:
-        arcs[1] = join_points(replace(crown_arc, end=contact).points(settings.vertex_spacing),
-                              replace(crown_arc, start=contact).points(settings.vertex_spacing))
-    sampled = join_points(*arcs)
+    return _supported_loop_placement(origin, destination, profile, placed, settings, boundary)
+
+
+def _supported_loop_placement(origin, destination, profile, placed, settings, boundary):
+    curve, from_trim, to_trim, contact = placed
+    station = origin.length - from_trim
+    entry, exit_ = origin.point(station), destination.point(to_trim)
+    sampled, crown_points = points_with_crown_contact(curve, settings.vertex_spacing, contact)
     points = entry, *sampled[1:-1], exit_
     overrun = profile.overrun(points)
-    crown = profile.overrun(arcs[1])
+    crown = profile.overrun(crown_points)
     if overrun is None or crown is None or overrun > EPS or crown < -settings.tolerance - EPS:
         return None
     arms = (as_geometry(origin.slice(0, station)), as_geometry(destination.slice(to_trim, destination.length)))
@@ -592,6 +601,15 @@ def _loop_supported_by_headland(origin, destination, headland, settings, boundar
             if compact is not None and compact[2] <= placed[2] + EPS and compact[3] < placed[2] - EPS:
                 return compact, ""
             curve, points, effective = placed
+            if settings.loop_openings is not None and not settings.loop_openings_from_passes:
+                station = origin.length - effective
+                profile = HeadlandProfile(headland, origin.point(station), origin.heading(station, True))
+                for candidate in compact_axis_loops(origin, destination, profile, curve, settings.loop_openings,
+                                                    settings.loop_cut, effective, check):
+                    check()
+                    connected = _supported_loop_placement(origin, destination, profile, candidate, settings, boundary)
+                    if connected is not None:
+                        return connected, ""
             return (curve, points, effective, effective), ""
         if next_cut is None:
             break

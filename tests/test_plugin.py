@@ -1,0 +1,667 @@
+import os
+import time
+import unittest
+from itertools import pairwise
+from unittest.mock import patch
+
+from qgis.core import (
+    QgsApplication,
+    QgsCoordinateReferenceSystem,
+    QgsFeature,
+    QgsGeometry,
+    QgsMapRendererSequentialJob,
+    QgsMapSettings,
+    QgsProject,
+    QgsRectangle,
+    QgsSettings,
+    QgsVectorLayer,
+)
+from qgis.gui import QgsMapCanvas
+from qgis.PyQt.QtCore import QSettings, QSize, Qt, QTemporaryDir, QTimer
+from qgis.PyQt.QtTest import QTest
+from qgis.PyQt.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QMainWindow,
+)
+
+from qbotahelp import classFactory
+from qbotahelp.i18n import LANGUAGE_KEY, load_language, tr
+from qbotahelp.preferences import PreferencesDialog
+from qbotahelp.profiles import (
+    DEFAULT_MACHINE,
+    LEGACY_BANDS_KEY,
+    MachineProfiles,
+    read_profiles,
+    save_profiles,
+)
+from qbotahelp.turns import FilletBand
+
+
+class TestInterface:
+    def __init__(self):
+        self.window = QMainWindow()
+        self.canvas = QgsMapCanvas(self.window)
+        self.window.setCentralWidget(self.canvas)
+
+    def mainWindow(self):
+        return self.window
+
+    def mapCanvas(self):
+        return self.canvas
+
+    def addDockWidget(self, area, panel):
+        self.window.addDockWidget(area, panel)
+
+    def removeDockWidget(self, panel):
+        self.window.removeDockWidget(panel)
+
+    def addPluginToVectorMenu(self, menu, action):
+        self.window.menuBar().addMenu(menu).addAction(action)
+
+    def removePluginVectorMenu(self, menu, action):
+        self.window.menuBar().removeAction(action)
+
+    def addToolBarIcon(self, action):
+        self.window.addToolBar("Plugin").addAction(action)
+
+    def removeToolBarIcon(self, action):
+        self.window.removeAction(action)
+
+
+class PluginTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = QgsApplication([], True)
+        cls.app.initQgis()
+
+    def setUp(self):
+        self.config_dir = QTemporaryDir()
+        self.assertTrue(self.config_dir.isValid())
+        self.addCleanup(self.config_dir.remove)
+        self.profile_ini = self.config_dir.filePath("QGIS.ini")
+        self.enterContext(patch("qbotahelp.profiles.QgsSettings",
+                                side_effect=lambda: QgsSettings(self.profile_ini, QSettings.Format.IniFormat)))
+        self.enterContext(patch("qbotahelp.i18n.QgsSettings",
+                                side_effect=lambda: QgsSettings(self.profile_ini, QSettings.Format.IniFormat)))
+        self.project = QgsProject.instance()
+        self.project.setCrs(QgsCoordinateReferenceSystem("EPSG:32721"))
+        self.iface = TestInterface()
+        self.plugin = classFactory(self.iface)
+        self.plugin.initGui()
+        self.iface.window.resize(1300, 750)
+        self.iface.window.show()
+        self.plugin.action.trigger()
+        self.panel = self.plugin.panel
+        self.canvas = self.iface.canvas
+        self.canvas.setDestinationCrs(self.project.crs())
+
+    def tearDown(self):
+        self.plugin.unload()
+        self.iface.window.close()
+        self.project.clear()
+        self.app.processEvents()
+
+    def layer(self, name, geometry_type, *wkts):
+        layer = QgsVectorLayer(f"{geometry_type}?crs=EPSG:32721", name, "memory")
+        features = []
+        for wkt in wkts:
+            feature = QgsFeature()
+            feature.setGeometry(QgsGeometry.fromWkt(wkt))
+            features.append(feature)
+        self.assertTrue(layer.dataProvider().addFeatures(features)[0])
+        layer.updateExtents()
+        self.project.addMapLayer(layer)
+        return layer
+
+    def click(self, x, y):
+        self.app.processEvents()
+        point = self.canvas.getCoordinateTransform().transform(x, y).toQPointF().toPoint()
+        QTest.mouseClick(self.canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        self.app.processEvents()
+
+    def drag(self, *coordinates):
+        self.app.processEvents()
+        transform = self.canvas.getCoordinateTransform()
+        points = [transform.transform(x, y).toQPointF().toPoint() for x, y in coordinates]
+        viewport = self.canvas.viewport()
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=points[0])
+        for point in points[1:]:
+            QTest.mouseMove(viewport, point)
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=points[-1])
+        self.app.processEvents()
+
+    def wait_for_result(self):
+        limit = time.monotonic() + 10
+        while self.panel.task is not None and time.monotonic() < limit:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.assertIsNone(self.panel.task, self.panel.status.text())
+
+    def configure(self, **values):
+        def edit_dialog():
+            dialog = QApplication.activeModalWidget()
+            for key, value in values.items():
+                dialog.fields[key].setValue(value)
+            dialog.accept()
+
+        QTimer.singleShot(0, edit_dialog)
+        self.panel.settings_button.click()
+
+    def results(self):
+        return {layer.name(): layer for layer in self.project.mapLayers().values()
+                if layer.customProperty("iturn/result", False)}
+
+    def test_generic_layer_picks_separate_passes_even_after_rename(self):
+        headers = self.layer("CABECERA", "LineString", "LINESTRING (-20 0,100 0)")
+        orientation = self.layer("Trazado norte", "LineString",
+                                 "LINESTRING (0 -150,0 0,60 0,60 -150)")
+        self.canvas.setLayers([headers, orientation])
+        self.canvas.setExtent(QgsRectangle(-45, -175, 100, 25))
+        self.canvas.refresh()
+
+        self.panel.start_picking("headers")
+        self.click(-12, 0)
+        self.panel.start_picking("passes")
+        self.click(0, -80)
+        orientation.setName("Trazado sur")
+        self.click(60, -80)
+        first, second = self.panel.references
+        self.assertEqual(first.layer_id, orientation.id())
+        self.assertEqual(second.layer_id, orientation.id())
+        self.assertEqual(first.fid, second.fid)
+        self.assertNotEqual(first.span, second.span)
+        self.assertAlmostEqual(first.line(self.project.crs()).length, 149)
+        self.assertAlmostEqual(second.line(self.project.crs()).length, 149)
+
+        self.panel.start_picking("start")
+        self.click(0, -147)
+        self.configure(minimum=10, vertex_spacing=1.1)
+        self.panel.run()
+        self.wait_for_result()
+        layers = self.results()
+        self.assertEqual(layers["Recorrido"].featureCount(), 1, self.panel.status.text())
+        self.assertEqual(layers["Maniobras"].featureCount(), 1)
+        self.assertEqual(layers["Saltos pendientes"].featureCount(), 0)
+        points = next(layers["Maniobras"].getFeatures()).geometry().asPolyline()
+        longest = max(a.distance(b) for a, b in pairwise(points))
+        self.assertGreater(longest, 0.5)
+        self.assertLessEqual(longest, 1.1 + 1e-7)
+
+    def test_drag_selects_crossed_passages_in_order_and_shows_the_start(self):
+        headers = self.layer("Cabecera", "LineString", "LINESTRING (-30 0,110 0)",
+                             "LINESTRING (60 -120,60 -20)")
+        guides = self.layer("Pasadas", "LineString", "LINESTRING (0 0,0 -150)",
+                            "LINESTRING (80 0,80 -150)", "LINESTRING (40 0,40 -150)",
+                            "LINESTRING (120 0,120 -150)")
+        self.canvas.setLayers([headers, guides])
+        self.canvas.setExtent(QgsRectangle(-45, -175, 140, 25))
+        self.canvas.refresh()
+        self.panel.start_picking("headers")
+        self.click(-16, 0)
+        self.click(60, -60)
+        self.panel.start_picking("passes")
+        self.drag((100, -70), (70, -70), (24, -70), (50, -65), (-20, -65))
+
+        starts = [reference.line(self.project.crs()).points[0].x for reference in self.panel.references]
+        self.assertEqual(starts, [80, 40, 0], self.panel.status.text())
+        self.assertEqual(self.panel.start_marker.text, "Inicio propuesto")
+        self.assertEqual((self.panel.start_marker.point.x(), self.panel.start_marker.point.y()), (80, 0))
+        self.assertIsNone(self.panel.directions[0])
+
+        self.panel.start_picking("start")
+        self.click(80, -145)
+        self.assertEqual(self.panel.start_marker.text, "Inicio")
+        self.assertEqual((self.panel.start_marker.point.x(), self.panel.start_marker.point.y()), (80, -150))
+        self.panel.start_picking("passes")
+        self.click(40, -80)
+        self.assertEqual(self.panel.references[1], self.panel.references[-1])
+        self.assertEqual(self.panel.list.count(), 4)
+        self.panel.list.setCurrentRow(1)
+        self.panel.move(-1)
+        self.assertEqual(self.panel.start_marker.text, "Inicio propuesto")
+        self.assertEqual(self.panel.start_marker.point.x(), 40)
+        self.panel.clear()
+        self.assertIsNone(self.panel.start_marker)
+
+    def test_drag_selects_distinct_passages_on_one_polyline(self):
+        headers = self.layer("Cabecera", "LineString", "LINESTRING (-20 0,100 0)")
+        guides = self.layer("Pasadas", "LineString", "LINESTRING (0 -150,0 0,60 0,60 -150)")
+        self.canvas.setLayers([headers, guides])
+        self.canvas.setExtent(QgsRectangle(-45, -175, 110, 25))
+        self.canvas.refresh()
+        self.panel.start_picking("headers")
+        self.click(-12, 0)
+        self.panel.start_picking("passes")
+        self.drag((-20, -80), (80, -80))
+        first, second = self.panel.references
+        self.assertEqual(first.fid, second.fid)
+        self.assertNotEqual(first.span, second.span)
+        starts = [reference.line(self.project.crs()).points[0].x for reference in (first, second)]
+        self.assertEqual(starts, [0, 60])
+
+    def test_passes_already_selected_are_cut_at_new_headland_crossings(self):
+        headers = self.layer("Cabeceras", "LineString",
+                             "LINESTRING (-60 0,100 0)", "LINESTRING (-60 -150,100 -150)")
+        guides = self.layer("Pasadas", "LineString",
+                            "LINESTRING (0 25,0 -175)", "LINESTRING (40 35,40 -165)")
+        self.canvas.setLayers([headers, guides])
+        self.canvas.setExtent(QgsRectangle(-65, -185, 110, 45))
+        self.canvas.refresh()
+        self.panel.start_picking("passes")
+        self.drag((-15, -70), (55, -70))
+        self.assertTrue(all(reference.span is None for reference in self.panel.references))
+
+        self.panel.start_picking("headers")
+        self.click(-25, 0)
+        self.click(-25, -150)
+        passages = self.panel._passes(self.project.crs())
+        self.assertEqual([(p.line.points[0].y, p.line.points[-1].y) for p in passages], [(0, -150)] * 2)
+        self.panel.start_picking("start")
+        self.click(0, -149)
+        self.configure(minimum=10)
+        self.panel.run()
+        self.wait_for_result()
+
+        layers = self.results()
+        self.assertEqual(layers["Maniobras"].featureCount(), 1, self.panel.status.text())
+        self.assertEqual(layers["Saltos pendientes"].featureCount(), 0)
+
+    def test_patterns_update_map_numbers_and_published_passages_with_repeats(self):
+        headers = self.layer("Cabeceras", "LineString", "LINESTRING (-25 0,110 0)",
+                             "LINESTRING (-25 -150,110 -150)")
+        guides = self.layer("Pasadas", "LineString", *(f"LINESTRING ({x} 0,{x} -150)" for x in range(0, 80, 10)))
+        self.canvas.setLayers([headers, guides])
+        self.canvas.setExtent(QgsRectangle(-30, -170, 110, 25))
+        self.canvas.refresh()
+        self.panel.start_picking("headers")
+        self.click(-18, 0)
+        self.click(-18, -150)
+        self.panel.start_picking("passes")
+        self.drag((-10, -80), (84, -80))
+        self.click(20, -90)
+        self.panel.start_picking("start")
+        self.click(0, -148)
+        self.assertEqual(len(self.panel.references), 9)
+        self.panel.pattern.setCurrentIndex(self.panel.pattern.findData("stride"))
+        self.panel.stride.setValue(3)
+        self.assertEqual(self.panel._order(), (0, 3, 6, 1, 4, 7, 2, 5, 8))
+        self.panel.pattern.setCurrentIndex(self.panel.pattern.findData("blocks"))
+        self.assertEqual([label.number for label in self.panel.preview_labels],
+                         ["1", "2 / 9", "3", "4", "5", "6", "7", "8"])
+        source_ids = [self.panel.references[index].identifier for index in (0, 2, 4, 1, 3, 5, 7, 6, 8)]
+        self.configure(minimum=10)
+        self.panel.run()
+        self.wait_for_result()
+        passes = sorted(self.results()["Pasadas"].getFeatures(), key=lambda feature: feature["orden"])
+        self.assertEqual([feature["origen"] for feature in passes], source_ids)
+        self.panel.list.setCurrentRow(1)
+        self.panel.move(1)
+        self.assertEqual(self.panel.pattern.currentData(), "selection")
+        source_ids[1], source_ids[2] = source_ids[2], source_ids[1]
+        self.assertEqual([ref.identifier for ref in self.panel.references], source_ids)
+
+    def test_loop_publishes_the_cut_without_evaluating_coverage(self):
+        header = self.layer("Cabecera", "LineString", "LINESTRING (-40 0,65 0)")
+        guides = self.layer("Pasadas", "LineString", "LINESTRING (0 0,0 -150)", "LINESTRING (8 0,8 -150)")
+        self.canvas.setLayers([header, guides])
+        self.canvas.setExtent(QgsRectangle(-45, -170, 65, 40))
+        self.canvas.refresh()
+        self.panel.start_picking("headers")
+        self.click(-20, 0)
+        self.panel.start_picking("passes")
+        self.drag((-6, -70), (15, -70))
+        self.panel.start_picking("start")
+        self.click(0, -148)
+        self.configure(minimum=10, width=4)
+        self.panel.mode.setCurrentText("Lazo")
+        self.assertFalse(self.panel.adjust_button.isEnabled())
+        self.assertFalse(self.panel.area_form.isRowVisible(self.panel.coverage_row))
+        self.panel.loop_cut.setValue(8)
+        self.panel.run()
+        self.wait_for_result()
+        layers = self.results()
+        maneuver, = layers["Maniobras"].getFeatures()
+        self.assertEqual((maneuver["tipo_salida"], maneuver["recorte_a_m"], maneuver["radio_central_m"]),
+                         ("Lazo", 8, 10))
+        self.assertEqual(maneuver["recorte_entrada_m"], 8)
+        self.assertEqual(maneuver["ubicacion_lazo"], "Final de las pasadas")
+        self.assertIsNone(maneuver["hueco_m2"])
+        self.assertNotIn("Huecos de cobertura", layers)
+        self.assertEqual(layers["Recorrido"].featureCount(), 1)
+        self.assertEqual(layers["Saltos pendientes"].featureCount(), 0)
+        self.assertEqual([feature.geometry().length() for feature in guides.getFeatures()], [150, 150])
+
+        self.panel.opening.setCurrentIndex(self.panel.opening.findData("axis"))
+        self.panel.loop_cut.setValue(0.5)
+        self.panel.loop_left.setValue(12)
+        self.panel.loop_right.setValue(22)
+        self.panel.loop_position.setCurrentIndex(1)
+        self.panel.run()
+        self.wait_for_result()
+        group = self.project.layerTreeRoot().children()[0]
+        layer = next(node.layer() for node in group.findLayers() if node.name() == "Maniobras")
+        customized, = layer.getFeatures()
+        self.assertEqual((customized["izq_pedida_m"], customized["der_pedida_m"]), (12, 22))
+        self.assertAlmostEqual(customized["izq_lograda_m"], 12)
+        self.assertAlmostEqual(customized["der_lograda_m"], 22)
+        self.assertAlmostEqual(customized["radio_central_m"], 17)
+        self.assertEqual(customized["ubicacion_lazo"], "Sobre la cabecera")
+        self.assertGreater(customized["recorte_a_m"], 0.5)
+        self.assertAlmostEqual(customized.geometry().boundingBox().yMaximum(), 0)
+        self.assertIsNotNone(self.project.mapLayer(layers["Recorrido"].id()))
+
+        self.panel.opening.setCurrentIndex(self.panel.opening.findData("passes"))
+        self.panel.loop_left.setValue(5)
+        self.panel.loop_right.setValue(10)
+        self.panel.run()
+        self.wait_for_result()
+        group = self.project.layerTreeRoot().children()[0]
+        layer = next(node.layer() for node in group.findLayers() if node.name() == "Maniobras")
+        feature, = layer.getFeatures()
+        self.assertEqual(feature["referencia_abertura"], "Desde las pasadas")
+        self.assertEqual((feature["izq_pedida_m"], feature["der_pedida_m"]), (5, 10))
+        self.assertAlmostEqual(feature["izq_lograda_m"], 5)
+        self.assertAlmostEqual(feature["der_lograda_m"], 10)
+
+    def test_flag_switch_updates_portuguese_ui_and_generated_results(self):
+        headland = self.layer("Cabeceira", "LineString", "LINESTRING (-50 0,200 0)")
+        guides = self.layer("Linhas", "LineString", *(f"LINESTRING ({x} 0,{x} -150)" for x in (0, 60, 120)))
+        self.canvas.setLayers([headland, guides])
+        self.canvas.setExtent(QgsRectangle(-60, -175, 205, 40))
+        self.canvas.refresh()
+        self.panel.start_picking("headers")
+        self.click(-30, 0)
+        self.panel.start_picking("passes")
+        self.drag((-10, -70), (140, -70))
+        self.panel.start_picking("start")
+        self.click(0, -149)
+        self.configure(minimum=10)
+        self.panel.mode.setCurrentIndex(self.panel.mode.findData("Lazo"))
+        self.panel.opening.setCurrentIndex(self.panel.opening.findData("passes"))
+        self.panel.loop_left.setValue(5)
+        visits = self.panel.visits.copy()
+        directions = self.panel.directions.copy()
+
+        flags = {action.data(): action for action in self.panel.language_button.menu().actions()}
+        self.assertFalse(flags["pt_BR"].icon().isNull())
+        flags["pt_BR"].trigger()
+
+        self.assertEqual(self.panel.mode.currentText(), "Laço")
+        self.assertEqual(self.panel.mode.currentData(), "Lazo")
+        bota = self.panel.mode.findData("BOTA")
+        self.assertEqual(self.panel.mode.itemText(bota), "BOTA · Buscar cobertura total")
+        self.assertIn("na área de cada manobra", self.panel.mode.itemData(bota, Qt.ItemDataRole.ToolTipRole))
+        self.assertEqual(self.panel.opening.currentText(), "A partir das passadas")
+        self.assertEqual(self.panel.loop_left.value(), 5)
+        self.assertEqual(self.panel.header_button.text(), "Selecionar cabeceiras")
+        self.assertEqual(self.panel.generate_button.text(), "Gerar percurso")
+        self.assertEqual(self.plugin.manual_action.text(), "Conexão manual")
+        self.assertEqual(self.panel.start_marker.text, "Início")
+        self.assertEqual(self.panel.visits, visits)
+        self.assertEqual(self.panel.directions, directions)
+        dialog = PreferencesDialog(self.panel.profiles, self.panel)
+        self.assertEqual(dialog.tabs.tabText(0), "Parâmetros gerais")
+        self.assertEqual(dialog.fillet_bands.table.horizontalHeaderItem(2).text(), "Raio (m)")
+        self.assertEqual(QgsSettings(self.profile_ini, QSettings.Format.IniFormat).value(LANGUAGE_KEY), "pt_BR")
+
+        self.panel.mode.setCurrentIndex(self.panel.mode.findData("Simple"))
+        self.panel.run()
+        self.wait_for_result()
+        layers = self.results()
+        self.assertEqual(layers["Manobras"].featureCount(), 1)
+        pending_layer = layers["Transições pendentes"]
+        pending, = pending_layer.getFeatures()
+        self.assertEqual(pending["motivo"], "Sem cabeceira em comum")
+        self.assertEqual(pending_layer.attributeAlias(pending_layer.fields().indexFromName("desde")), "Da passada")
+        self.assertIn("1 transição pendente", self.panel.status.text())
+
+        load_language()
+        self.assertEqual(tr("Generar recorrido"), "Gerar percurso")
+        flags["es"].trigger()
+        self.assertEqual(self.panel.mode.currentText(), "Simple")
+        self.assertEqual(self.panel.generate_button.text(), "Generar recorrido")
+
+    def test_manual_action_connects_one_passage_without_changing_the_route_selection(self):
+        header = self.layer("Cabecera", "LineString", "LINESTRING (-100 0,200 0)")
+        guides = self.layer("Pasadas", "LineString", "LINESTRING (0 0,0 -150)", "LINESTRING (80 0,80 -150)")
+        self.canvas.setLayers([header, guides])
+        self.canvas.setExtent(QgsRectangle(-110, -165, 205, 25))
+        self.canvas.refresh()
+        self.configure(minimum=10)
+        self.panel.start_picking("passes")
+        self.click(80, -60)
+        selection = self.panel.references.copy()
+
+        self.plugin.manual_action.trigger()
+        self.assertEqual(self.panel.picking, "manual_header")
+        self.click(-60, 0)
+        self.assertEqual(self.panel.picking, "manual_guide")
+
+        def choose_fillet():
+            dialog = QApplication.activeModalWidget()
+            _, kind = dialog.findChildren(QComboBox)
+            kind.setCurrentIndex(kind.findData("fillet"))
+            dialog.findChild(QDoubleSpinBox).setValue(16)
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+            if dialog.isVisible():
+                dialog.reject()
+
+        point = self.canvas.getCoordinateTransform().transform(0, -55).toQPointF().toPoint()
+        QTimer.singleShot(0, choose_fillet)
+        QTest.mouseClick(self.canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        layer = self.results()["QBotaHelp · Empalmes manuales"]
+        feature, = layer.getFeatures()
+        self.assertEqual(feature["radio_concord_m"], 16)
+        self.assertEqual((feature["tipo"], layer.readOnly()), ("BOTAFILLET", False))
+        vertices = feature.geometry().asPolyline()
+        self.assertEqual((vertices[0].x(), vertices[-1].y()), (-100, -150))
+        self.assertEqual(self.panel.references, selection)
+        self.assertEqual(guides.featureCount(), 2)
+
+    def test_dialog_applies_two_radii_and_preserves_the_previous_result(self):
+        headers = self.layer("Cabecera", "LineString", "LINESTRING (-100 0,200 0)")
+        guides = self.layer("Pasadas", "LineString", "LINESTRING (0 0,0 -150)", "LINESTRING (80 0,80 -150)")
+        self.canvas.setLayers([headers, guides])
+        self.canvas.setExtent(QgsRectangle(-110, -165, 205, 25))
+        self.canvas.refresh()
+        self.panel.start_picking("headers")
+        self.click(-60, 0)
+        self.panel.start_picking("passes")
+        self.click(0, -45)
+        self.click(80, -42)
+        self.panel.start_picking("start")
+        self.click(0, -146)
+        self.configure(minimum=10)
+        self.panel.run()
+        self.wait_for_result()
+        original = self.results()["Maniobras"]
+
+        def edit_dialog():
+            dialog = QApplication.activeModalWidget()
+            for choice in dialog.findChildren(QComboBox):
+                choice.setCurrentIndex(choice.findData("fillet"))
+            departure, _, arrival, _ = dialog.findChildren(QDoubleSpinBox)
+            departure.setValue(12)
+            arrival.setValue(16)
+            dialog.accept()
+
+        QTimer.singleShot(0, edit_dialog)
+        self.panel.adjust_button.click()
+        self.wait_for_result()
+        self.assertIsNotNone(self.project.mapLayer(original.id()))
+        updated, = [layer for layer in self.project.mapLayersByName("Maniobras") if layer.id() != original.id()]
+        feature = next(updated.getFeatures())
+        self.assertEqual((feature["tipo_salida"], feature["tipo_entrada"]), ("BOTAFILLET", "BOTAFILLET"))
+        self.assertEqual((feature["concord_salida_m"], feature["concord_entrada_m"]), (12, 16))
+
+    def test_machine_profiles_keep_distinct_settings_and_generate_with_the_active_profile(self):
+        def edit_dialog():
+            dialog = QApplication.activeModalWidget()
+            dialog.fields["minimum"].setValue(10)
+            dialog.fields["width"].setValue(36.578)
+            dialog.fillet_bands.table.cellWidget(1, 2).setValue(16)
+            with patch("qbotahelp.preferences.QInputDialog.getText", return_value=("Pulverizadora", True)):
+                dialog.new_button.click()
+            dialog.fields["minimum"].setValue(12)
+            dialog.fields["width"].setValue(28)
+            dialog.fields["upper"].setValue(22)
+            dialog.fillet_bands.table.cellWidget(1, 2).setValue(18)
+            dialog.machine_combo.setCurrentText(DEFAULT_MACHINE)
+            dialog.accept()
+
+        QTimer.singleShot(0, edit_dialog)
+        self.panel.settings_button.click()
+        saved = read_profiles()
+        self.assertEqual(saved.active, DEFAULT_MACHINE)
+        self.assertEqual(saved.settings.fillet_bands[1], FilletBand(90, 120, 16))
+        self.assertEqual(saved.settings.width, 36.578)
+        second = saved.machines["Pulverizadora"]
+        self.assertEqual((second.minimum, second.width, second.upper), (12, 28, 22))
+        self.assertEqual(second.fillet_bands[1], FilletBand(90, 120, 18))
+
+        headers = self.layer("Cabecera", "LineString", "LINESTRING (-100 0,200 0)")
+        guides = self.layer("Pasadas", "LineString", "LINESTRING (0 0,0 -150)", "LINESTRING (80 0,80 -150)")
+        self.canvas.setLayers([headers, guides])
+        self.canvas.setExtent(QgsRectangle(-110, -165, 205, 25))
+        self.canvas.refresh()
+        self.panel.start_picking("headers")
+        self.click(-60, 0)
+        self.panel.start_picking("passes")
+        self.click(0, -45)
+        self.click(80, -42)
+        self.panel.start_picking("start")
+        self.click(0, -146)
+        self.panel.run()
+        self.wait_for_result()
+
+        feature, = self.results()["Maniobras"].getFeatures()
+        self.assertEqual((feature["concord_salida_m"], feature["concord_entrada_m"]), (16, 16))
+
+        previous_layer = self.results()["Maniobras"]
+        self.panel.machine.setCurrentText("Pulverizadora")
+        self.assertEqual(read_profiles().active, "Pulverizadora")
+        self.panel.run()
+        self.wait_for_result()
+        self.assertIsNotNone(self.project.mapLayer(previous_layer.id()))
+        layer, = [layer for layer in self.project.mapLayersByName("Maniobras") if layer.id() != previous_layer.id()]
+        feature, = layer.getFeatures()
+        self.assertEqual((feature["concord_salida_m"], feature["concord_entrada_m"]), (18, 18))
+        groups = self.project.layerTreeRoot().findGroups()
+        self.assertEqual({group.customProperty("iturn/machine") for group in groups},
+                         {DEFAULT_MACHINE, "Pulverizadora"})
+
+    def test_legacy_botafillet_bands_are_loaded_into_the_default_machine(self):
+        settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)
+        settings.setValue(LEGACY_BANDS_KEY, "[[90, 120, 16]]")
+        settings.sync()
+
+        profiles = read_profiles()
+        self.assertEqual(profiles.active, DEFAULT_MACHINE)
+        self.assertEqual(profiles.settings.fillet_bands, (FilletBand(90, 120, 16),))
+
+    def test_machine_presets_are_available_in_the_panel(self):
+        john_deere = "PV John Deere 36,576M"
+        case_ih = "PV CaseIH 30M"
+        for name, width, minimum_spacing in ((john_deere, 36.567, 0.7), (case_ih, 30, 1)):
+            with self.subTest(machine=name):
+                self.panel.machine.setCurrentText(name)
+                self.assertEqual(self.panel.profiles.active, name)
+                preset = read_profiles().settings
+                preset.validate(forced_bota=True)
+                self.assertEqual((preset.minimum, preset.width, preset.guide_clearance), (10, width, 0.150))
+                self.assertEqual((preset.minimum_vertex_spacing, preset.vertex_spacing), (minimum_spacing, 1.5))
+                self.assertEqual((preset.fixed, preset.lower, preset.upper), (10, 10, 18))
+                self.assertEqual((preset.fillet_min, preset.fillet_max), (10, 60))
+
+    def test_upgrade_adds_presets_without_replacing_existing_profiles(self):
+        settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)
+        settings.setValue(
+            "iturn/machines",
+            '{"active":"Tractor","machines":{"Tractor":{"minimum":12},"PV CaseIH 30M":{"width":32}}}',
+        )
+        settings.sync()
+
+        profiles = read_profiles()
+
+        self.assertEqual(profiles.active, "Tractor")
+        self.assertEqual(profiles.settings.minimum, 12)
+        self.assertEqual(profiles.machines["PV CaseIH 30M"].width, 32)
+        self.assertIn("PV John Deere 36,576M", profiles.machines)
+        remaining = {name: preset for name, preset in profiles.machines.items() if name != "PV John Deere 36,576M"}
+        save_profiles(MachineProfiles(profiles.active, remaining))
+        self.assertNotIn("PV John Deere 36,576M", read_profiles().machines)
+
+    def test_map_clicks_record_repeated_passages_and_publish_both_modes(self):
+        headers = self.layer("Cabeceras", "LineString", "LINESTRING (-100 0,200 0)")
+        guides = self.layer("Pasadas", "LineString", "LINESTRING (0 0,0 -150)", "LINESTRING (80 0,80 -150)")
+        target = self.layer("Objetivo", "Polygon", "POLYGON ((-5 -29,5 -29,5 -24,-5 -24,-5 -29))")
+        self.canvas.setLayers([headers, guides, target])
+        self.canvas.setExtent(QgsRectangle(-110, -165, 205, 25))
+        self.canvas.refresh()
+
+        self.panel.start_picking("headers")
+        self.click(-60, 0)
+        self.assertEqual(len(self.panel.headers), 1, self.panel.status.text())
+        self.panel.start_picking("passes")
+        self.click(0, -45)
+        self.click(80, -42)
+        self.click(0, -40)
+        self.assertEqual(len(self.panel.references), 3, self.panel.status.text())
+        self.assertEqual(self.panel.references[0], self.panel.references[2])
+        self.assertEqual([label.number for label in self.panel.preview_labels], ["1 / 3", "2"])
+        self.panel.start_picking("start")
+        self.click(0, -146)
+        self.assertIs(self.panel.directions[0], True, self.panel.status.text())
+
+        self.configure(minimum=10)
+        self.panel.run()
+        self.wait_for_result()
+        layers = self.results()
+        self.assertEqual(layers["Pasadas"].featureCount(), 3, self.panel.status.text())
+        self.assertEqual(layers["Maniobras"].featureCount(), 1)
+        self.assertEqual(layers["Saltos pendientes"].featureCount(), 1)
+        route = layers["Recorrido"]
+        self.assertTrue(route.startEditing())
+        self.assertTrue(route.rollBack())
+        self.assertTrue(layers["Maniobras"].readOnly())
+        numbers = layers["Números de pasada"]
+        self.assertTrue(numbers.labelsEnabled())
+        settings = QgsMapSettings()
+        settings.setLayers([numbers])
+        settings.setDestinationCrs(self.project.crs())
+        settings.setExtent(QgsRectangle(-15, -30, 95, 1))
+        settings.setOutputSize(QSize(850, 330))
+        render = QgsMapRendererSequentialJob(settings)
+        render.start()
+        render.waitForFinished()
+        self.assertEqual({label.labelText for label in render.takeLabelingResults().allLabels()}, {"1 / 3", "2"})
+        sections = sorted(layers["Recorrido"].getFeatures(), key=lambda feature: feature["desde"])
+        self.assertEqual([feature.attributes() for feature in sections], [[1, 2], [3, 3]])
+        self.assertGreater(sections[0].geometry().length(), 300)
+        self.assertAlmostEqual(sections[1].geometry().length(), 150)
+        first_result_ids = {layer.id() for layer in layers.values()}
+
+        self.panel.mode.setCurrentIndex(self.panel.mode.findData("BOTA"))
+        self.assertEqual(self.panel.mode.currentText(), "BOTA · Buscar cobertura total")
+        self.configure(width=36.578, upper=20)
+        self.panel.start_picking("target")
+        self.click(0, -26)
+        self.assertIsNotNone(self.panel.target, self.panel.status.text())
+        self.panel.run()
+        self.wait_for_result()
+        self.assertIn("Cobertura completa en los giros evaluados", self.panel.status.text())
+        self.assertEqual(self.results()["Huecos de cobertura"].featureCount(), 0)
+        self.assertTrue(first_result_ids.issubset(self.project.mapLayers()))
+        previous_ids = set(self.project.mapLayers())
+        self.panel.clear_target()
+        self.panel.run()
+        self.wait_for_result()
+        self.assertTrue(previous_ids.issubset(self.project.mapLayers()))
+        groups = self.project.layerTreeRoot().findGroups()
+        self.assertIn("QBotaHelp · Máquina 1 · BOTA (2)", [group.name() for group in groups])
+        self.assertEqual(guides.featureCount(), 2)
+        self.assertEqual(headers.featureCount(), 1)

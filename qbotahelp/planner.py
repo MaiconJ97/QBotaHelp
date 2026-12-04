@@ -1,0 +1,1059 @@
+"""Generate and score a selection of work lines as an ordered route."""
+
+from dataclasses import dataclass, replace
+from itertools import pairwise, product
+from math import isfinite
+
+from qgis.core import Qgis, QgsGeometry
+
+from .geometry import (
+    DEFAULT_VERTEX_SPACING,
+    EPS,
+    Line,
+    Point,
+    densify,
+    join_points,
+    smooth_headland,
+)
+from .headlands import Headlands
+from .loop import HeadlandProfile, Loop, compact_headland_loop, find_loop
+from .turns import (
+    DEFAULT_FILLET_BANDS,
+    GUIDE_CLEARANCE,
+    FilletBand,
+    as_geometry,
+    bota_connections,
+    botafillet_radius,
+    junction_angle,
+    simple_connections,
+    validate_fillet_bands,
+)
+
+AREA_TOLERANCE = 0.01
+EVALUATION_LIMIT = 2000
+
+
+class Cancelled(Exception):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    mode: str
+    minimum: float
+    tolerance: float
+    width: float = 0.0
+    fixed: float = 0.0
+    lower: float = 0.0
+    upper: float = 0.0
+    fillet_min: float = 0.0
+    fillet_max: float | None = None
+    vertex_spacing: float = DEFAULT_VERTEX_SPACING
+    fillet_bands: tuple[FilletBand, ...] = DEFAULT_FILLET_BANDS
+    loop_cut: float = 0.5
+    loop_openings: tuple[float, float] | None = None
+    loop_on_headland: bool = False
+    loop_openings_from_passes: bool = False
+    guide_clearance: float = GUIDE_CLEARANCE
+    minimum_vertex_spacing: float = 0.0
+
+    def validate(self, forced_bota=False):
+        values = (self.minimum, self.tolerance, self.width, self.fixed, self.lower, self.upper,
+                  self.fillet_min, self.fillet_upper)
+        if not all(isfinite(value) for value in values) or self.minimum <= 0 or self.tolerance < 0:
+            raise ValueError("Indica un radio mínimo positivo y una tolerancia válida.")
+        if self.mode not in ("Simple", "BOTA", "Lazo"):
+            raise ValueError("Elige el modo Simple, BOTA o Lazo.")
+        if not isfinite(self.vertex_spacing) or self.vertex_spacing <= 0:
+            raise ValueError("La distancia máxima entre vértices debe ser positiva.")
+        if not 0 <= self.minimum_vertex_spacing <= self.vertex_spacing:
+            raise ValueError("La distancia mínima entre vértices de BOTA3 debe estar entre cero y la máxima.")
+        if not isfinite(self.guide_clearance) or self.guide_clearance < 0:
+            raise ValueError("La seguridad de la línea guía debe ser mayor o igual a cero.")
+        validate_fillet_bands(self.fillet_bands)
+        if self.mode == "Lazo":
+            if not isfinite(self.loop_cut) or self.loop_cut < 0:
+                raise ValueError("El recorte A debe ser positivo o cero.")
+            if self.loop_openings is not None and (len(self.loop_openings) != 2 or any(
+                    not isfinite(value) or value < 0 for value in self.loop_openings)):
+                raise ValueError("Indica aberturas izquierda y derecha mayores o iguales a cero.")
+        use_bota = self.mode == "BOTA" or forced_bota
+        if use_bota and (self.width <= 0 or self.minimum > min(self.fixed, self.lower, self.fillet_min)
+                                   or self.upper < self.lower):
+            raise ValueError("BOTA requiere un ancho positivo y radios válidos, iguales o mayores al mínimo.")
+        if use_bota and self.fillet_upper < self.fillet_min:
+            raise ValueError("El máximo de concordancia debe ser igual o mayor al mínimo.")
+
+    @property
+    def fillet_upper(self):
+        return self.fillet_min if self.fillet_max is None else self.fillet_max
+
+    def fillet_radii(self):
+        length = self.fillet_upper - self.fillet_min
+        if length <= EPS:
+            return (self.fillet_upper,)
+        step = max(0.5, length / 20)
+        intermediate = tuple(self.fillet_upper - i * step for i in range(1, 20) if i * step < length - EPS)
+        return (self.fillet_upper, *intermediate, self.fillet_min)
+
+    def radii(self):
+        if self.upper - self.lower <= EPS:
+            return (self.lower,)
+        return tuple(self.lower + (self.upper - self.lower) * i / 10 for i in range(10)) + (self.upper,)
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRange:
+    key: tuple[str, int, int]
+    line: Line
+    start: float
+    end: float
+
+
+@dataclass(frozen=True, slots=True)
+class Passage:
+    identifier: str
+    line: Line
+    reverse: bool | None = None
+    source: SourceRange | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class JunctionOverride:
+    kind: str = "auto"
+    radius: float | None = None
+    turn_radius: float | None = None
+
+    def validate(self, minimum):
+        if self.kind not in {"auto", "fillet", "bota3"}:
+            raise ValueError("Tipo de empalme inválido.")
+        for value in (self.radius, self.turn_radius):
+            if value is not None and (not isfinite(value) or value < minimum):
+                raise ValueError("Los radios de cada empalme deben respetar el mínimo de la máquina.")
+
+
+@dataclass(frozen=True, slots=True)
+class TurnOverride:
+    departure: JunctionOverride = JunctionOverride()
+    arrival: JunctionOverride = JunctionOverride()
+
+    @property
+    def forces_bota(self):
+        return self.departure.kind == "bota3" or self.arrival.kind == "bota3"
+
+
+DEFAULT_TURN_OVERRIDE = TurnOverride()
+
+
+@dataclass(frozen=True, slots=True)
+class Maneuver:
+    points: tuple
+    from_trim: float
+    to_trim: float
+    length: float
+    headlands: tuple
+    fixed_radius: float | None
+    variable_radius: float | None
+    departure_angle: float
+    arrival_angle: float
+    fillet_radius: float | None = None
+    departure_fillet: float | None = None
+    arrival_fillet: float | None = None
+    source_reused: bool = False
+    departure_straight: float | None = None
+    arrival_straight: float | None = None
+    headland_shift: float = 0.0
+    loop: Loop | None = None
+    loop_openings: tuple[float, float] | None = None
+    loop_on_headland: bool = False
+    loop_openings_from_passes: bool = False
+
+    @property
+    def bota_count(self):
+        return int(self.fixed_radius is not None) + int(self.variable_radius is not None)
+
+    @property
+    def actual_loop_openings(self):
+        return self.loop.openings(self.loop_openings_from_passes)
+
+
+@dataclass(frozen=True, slots=True)
+class TurnCoverage:
+    area: QgsGeometry
+    gap: QgsGeometry
+    passage_gaps: tuple[QgsGeometry, ...]
+
+    @property
+    def gap_area(self):
+        return 0.0 if self.gap.isEmpty() else self.gap.area()
+
+    @property
+    def percent(self):
+        return 100 * max(0, 1 - self.gap_area / self.area.area())
+
+
+@dataclass(slots=True)
+class Result:
+    passes: tuple
+    orientations: tuple
+    geometries: tuple
+    maneuvers: tuple
+    reasons: tuple
+    remaining: QgsGeometry | None = None
+    target_area: float | None = None
+    evaluations: int = 0
+    turn_coverage: tuple[TurnCoverage | None, ...] = ()
+
+    @property
+    def remaining_area(self):
+        if self.remaining is None:
+            return None
+        return 0.0 if self.remaining.isEmpty() else self.remaining.area()
+
+    @property
+    def percent(self):
+        if self.target_area is None:
+            return None
+        return 100 * max(0, 1 - self.remaining_area / self.target_area)
+
+
+def orient(passages, headlands, tolerance):
+    oriented = []
+    directions = []
+    for passage in passages:
+        line = passage.line
+        reverse = passage.reverse
+        if reverse is None:
+            reverse = False
+            if oriented:
+                departure = oriented[-1].points[-1]
+                first_distance = (departure - line.points[0]).norm()
+                last_distance = (departure - line.points[-1]).norm()
+                reverse = last_distance < first_distance
+                if abs(first_distance - last_distance) <= tolerance:
+                    first_match, _ = headlands.resolve(departure, line.points[0], tolerance)
+                    last_match, _ = headlands.resolve(departure, line.points[-1], tolerance)
+                    if bool(first_match) != bool(last_match):
+                        reverse = bool(last_match)
+        oriented.append(line.reverse() if reverse else line)
+        directions.append(reverse)
+    return oriented, tuple(directions)
+
+
+def _local_options(generator, reference, maximum):
+    options = sorted(generator, key=lambda item: (
+        item.preference or (0,), item.length, abs(item.head_station - reference), item.guide_station,
+    ))
+    unique = {}
+    for option in options:
+        key = (round(option.head_station, 6), round(option.guide_station, 6))
+        unique.setdefault(key, option)
+    return list(unique.values())[:maximum]
+
+
+def _fillet_options(headland, station, guide, angle, settings, override):
+    radius = override or botafillet_radius(angle, settings.minimum, settings.fillet_bands)
+    options = _local_options(
+        simple_connections(headland, station, guide, radius, settings.tolerance, settings.vertex_spacing), station, 8,
+    )
+    if override is None and radius > settings.minimum and not options:
+        options.extend(_local_options(
+            simple_connections(headland, station, guide, settings.minimum, settings.tolerance, settings.vertex_spacing),
+            station, 8,
+        ))
+    return options
+
+
+def _junction_options(headland, station, guide, angle, settings, override,
+                      try_bota, fillet_radius, principal_radii, check, maximum, anchor_shift=0.0):
+    options = []
+    if override.kind != "bota3":
+        options = _fillet_options(headland, station, guide, angle, settings, override.radius)
+    if override.kind == "bota3" or (try_bota and override.kind == "auto"):
+        concordance = override.radius or fillet_radius
+        radii = (override.turn_radius,) if override.turn_radius is not None else principal_radii
+        for radius in radii:
+            check()
+            for shift in (0.0, anchor_shift) if anchor_shift else (0.0,):
+                options.extend(_local_options(
+                    bota_connections(headland, station, guide, radius, concordance, settings.width,
+                                     settings.vertex_spacing, anchor_shift=shift,
+                                     guide_clearance=settings.guide_clearance,
+                                     minimum_spacing=settings.minimum_vertex_spacing),
+                    station, maximum,
+                ))
+    return options
+
+
+def _connections(match, origin, destination, settings, check, bota_ends, fillet_radius, override, anchor_shift=0.0):
+    header = match.line
+    backward = header.reverse()
+    start = header.length - match.departure
+    end = match.arrival
+    departure_angle = junction_angle(backward, start, origin)
+    arrival_angle = junction_angle(header, end, destination)
+    left = _junction_options(backward, start, origin, departure_angle, settings, override.departure,
+                             bota_ends[0], fillet_radius, (settings.fixed,), check, 8, anchor_shift)
+    right = _junction_options(header, end, destination, arrival_angle, settings, override.arrival,
+                              bota_ends[1], fillet_radius, settings.radii(), check, 5, anchor_shift)
+    return left, right, departure_angle, arrival_angle
+
+
+def _source_turn(first, last, backwards, minimum):
+    if first.source is None or last.source is None or first.source.key != last.source.key:
+        return ()
+    source = first.source.line
+    low, high = (last.source.end, first.source.start) if backwards else (first.source.end, last.source.start)
+    if high - low <= EPS:
+        return ()
+    segments = source.near((high + low) / 2, (high - low) / 2 + EPS)
+    for incoming, outgoing in pairwise(segments):
+        twist = abs(incoming.direction.cross(outgoing.direction))
+        if incoming.direction.dot(outgoing.direction) < -1 + EPS:
+            return ()
+        if twist > EPS:
+            chord = (outgoing.point(outgoing.length) - incoming.start).norm()
+            if chord / (2 * twist) < minimum - 0.0001:
+                return ()
+    points = source.slice(low, high)
+    return tuple(reversed(points)) if backwards else points
+
+
+def _within(geometry, limit):
+    outside = geometry.difference(limit)
+    if outside.lastError():
+        raise ValueError(outside.lastError())
+    return outside.length() <= EPS
+
+
+def _swath(points, width):
+    return as_geometry(points).buffer(width / 2, 24, Qgis.EndCapStyle.Flat, Qgis.JoinStyle.Round, 2)
+
+
+def _manual_arms(headland, head_pick, guide, guide_pick, tolerance):
+    crossing = as_geometry(headland.points).intersection(as_geometry(guide.points))
+    if crossing.lastError():
+        raise ValueError("No se pudo calcular el cruce de la cabecera con la pasada.")
+    if not crossing.isEmpty() and crossing.length() > EPS:
+        raise ValueError("La cabecera y la pasada se superponen. Elige dos tramos con un cruce definido.")
+    contacts = []
+    for vertex in crossing.vertices():
+        point = Point(vertex.x(), vertex.y())
+        contacts.append((headland.locate(point)[0], guide.locate(point)[0]))
+    if not contacts:
+        for tip in (0.0, guide.length):
+            station, distance = headland.locate(guide.point(tip))
+            if distance <= tolerance + EPS:
+                contacts.append((station, tip))
+    if not contacts:
+        raise ValueError("La pasada debe tocar la cabecera dentro de la tolerancia configurada.")
+
+    head_click = headland.locate(head_pick)[0]
+    guide_click = guide.locate(guide_pick)[0]
+    head_joint, guide_joint = min(contacts, key=lambda hit: (abs(hit[0] - head_click), abs(hit[1] - guide_click)))
+    if head_click > head_joint or head_joint <= EPS:
+        headland = headland.reverse()
+        head_joint = headland.length - head_joint
+    if guide_joint > EPS and (guide_click < guide_joint - EPS or guide_joint >= guide.length - EPS):
+        guide = Line(reversed(guide.slice(0, guide_joint)))
+    else:
+        guide = Line(guide.slice(guide_joint, guide.length))
+    return headland, head_joint, guide
+
+
+def manual_connection(headland, head_pick, guide, guide_pick, settings, override, toward_headland,
+                      target=None, boundary=None):
+    """Join the two arms selected with map clicks and retain their travel direction."""
+    settings.validate(override.kind == "bota3")
+    override.validate(settings.minimum)
+    headland, station, guide = _manual_arms(headland, head_pick, guide, guide_pick, settings.tolerance)
+    angle = junction_angle(headland, station, guide)
+    simple = () if override.kind == "bota3" else _fillet_options(headland, station, guide, angle, settings,
+                                                                override.radius)
+
+    def allowed(option):
+        return (boundary is None or len(option.points) < 2 or _within(as_geometry(option.points), boundary))
+
+    def path(option):
+        return join_points(headland.slice(0, option.head_station), option.points,
+                           guide.slice(option.guide_station, guide.length))
+
+    def gap(option, trim):
+        intent = _swath(guide.slice(0, min(trim + settings.width / 2, guide.length)), settings.width)
+        intent = intent.difference(headland_swath)
+        if target is not None:
+            intent = intent.intersection(target)
+        return intent.difference(_swath(path(option), settings.width)).area()
+
+    choice = next((option for option in simple if allowed(option)), None)
+    missing = None
+    if override.kind == "bota3" or (override.kind == "auto" and settings.mode == "BOTA"):
+        headland_swath = _swath(headland.points, settings.width)
+        if choice is None or gap(choice, choice.guide_station) > AREA_TOLERANCE:
+            radii = (settings.fixed,) if toward_headland else settings.radii()
+            if override.turn_radius is not None:
+                radii = (override.turn_radius,)
+            fillets = (override.radius,) if override.radius is not None else settings.fillet_radii()
+
+            def options():
+                for fillet in fillets:
+                    for radius in radii:
+                        yield from _local_options(
+                            bota_connections(headland, station, guide, radius, fillet, settings.width,
+                                             settings.vertex_spacing, guide_clearance=settings.guide_clearance,
+                                             minimum_spacing=settings.minimum_vertex_spacing), station, 8,
+                        )
+
+            best_gap = float("inf")
+            fallback = None
+            for candidate in options():
+                if not allowed(candidate):
+                    continue
+                trim = max(candidate.guide_station, choice.guide_station if choice else 0.0)
+                candidate_gap = gap(candidate, trim)
+                if candidate_gap <= AREA_TOLERANCE:
+                    choice = candidate
+                    break
+                if choice is None and candidate_gap < best_gap:
+                    best_gap, fallback = candidate_gap, candidate
+            choice = choice or fallback
+        if choice is not None:
+            missing = gap(choice, choice.guide_station)
+            if missing <= AREA_TOLERANCE:
+                missing = 0.0
+    if choice is None:
+        raise ValueError("El empalme no cabe en los tramos elegidos con los parámetros de la máquina.")
+    points = path(choice)
+    return (tuple(reversed(points)) if toward_headland else points), choice, angle, missing
+
+
+def _turn_areas(headland, origin, destination, choices, width):
+    # The headland already receives its own pass. Only the original swath
+    # of each attached guide outside that coverage belongs to this transition.
+    headland_swath = _swath(headland.points, width)
+    departure_limit = max(choice.from_trim for choice in choices) + width / 2
+    arrival_limit = max(choice.to_trim for choice in choices) + width / 2
+    zones = []
+    for guide, limit in ((origin, departure_limit), (destination, arrival_limit)):
+        guide_swath = _swath(guide.slice(0, min(guide.length, limit)), width)
+        zones.append(guide_swath.difference(headland_swath))
+    return tuple(zones)
+
+
+def _loop_rejection(path, arms, anchors, boundary):
+    if not path.isSimple():
+        return "lazo_inviable"
+    for arm, anchor in zip(arms, anchors):
+        crossing = path.intersection(arm)
+        if crossing.lastError():
+            raise ValueError(crossing.lastError())
+        if any((Point(vertex.x(), vertex.y()) - anchor).norm() > 0.001 for vertex in crossing.vertices()):
+            return "lazo_inviable"
+    if boundary is not None and not _within(path, boundary):
+        return "fuera_del_limite"
+    return ""
+
+
+def _loop_at_endpoints(origin, destination, headland, settings, boundary, check):
+    cut = settings.loop_cut
+    if cut >= min(origin.length, destination.length) - EPS:
+        return None, "recorte_lazo"
+    station = origin.length - cut
+    start, end = origin.point(station), destination.point(cut)
+    arms = (as_geometry(origin.slice(0, station)), as_geometry(destination.slice(cut, destination.length)))
+    approach = as_geometry(headland)
+    rejected_boundary = False
+
+    def allowed(_curve, points):
+        nonlocal rejected_boundary
+        path = as_geometry(points)
+        if path.distance(approach) > settings.tolerance + EPS:
+            return False
+        reason = _loop_rejection(path, arms, (start, end), boundary)
+        rejected_boundary |= reason == "fuera_del_limite"
+        return not reason
+
+    found = find_loop(start, origin.heading(station, True), end, destination.heading(cut, False),
+                      settings.minimum, settings.vertex_spacing, settings.loop_openings, allowed, check,
+                      from_passes=settings.loop_openings_from_passes)
+    if found is not None:
+        return (*found, cut, cut), ""
+    return None, "fuera_del_limite" if rejected_boundary else "lazo_inviable"
+
+
+def _loop_with_independent_cuts(origin, destination, headland, settings, boundary):
+    start, end = origin.points[-1], destination.points[0]
+    heading, arrival = origin.heading(origin.length, True), destination.heading(0, False)
+    profile = HeadlandProfile(headland, start, heading)
+    placed = compact_headland_loop(start, heading, end, arrival, settings.minimum, settings.loop_openings, profile)
+    if placed is None:
+        return None
+    curve, from_trim, to_trim, contact = placed
+    if not (settings.loop_cut <= from_trim < origin.length - EPS
+            and settings.loop_cut <= to_trim < destination.length - EPS):
+        return None
+    station = origin.length - from_trim
+    entry, exit_ = origin.point(station), destination.point(to_trim)
+    if ((entry - (start - heading * from_trim)).norm() > EPS
+            or (exit_ - (end + arrival * to_trim)).norm() > EPS
+            or (heading - origin.heading(station, True)).norm() > EPS
+            or (arrival - destination.heading(to_trim, False)).norm() > EPS):
+        return None
+    arcs = [arc.points(settings.vertex_spacing) for arc in curve.arcs]
+    crown_arc = curve.arcs[1]
+    if min((contact - crown_arc.start).norm(), (contact - crown_arc.end).norm()) > EPS:
+        arcs[1] = join_points(replace(crown_arc, end=contact).points(settings.vertex_spacing),
+                              replace(crown_arc, start=contact).points(settings.vertex_spacing))
+    sampled = join_points(*arcs)
+    points = entry, *sampled[1:-1], exit_
+    overrun = profile.overrun(points)
+    crown = profile.overrun(arcs[1])
+    if overrun is None or crown is None or overrun > EPS or crown < -settings.tolerance - EPS:
+        return None
+    arms = (as_geometry(origin.slice(0, station)), as_geometry(destination.slice(to_trim, destination.length)))
+    if _loop_rejection(as_geometry(points), arms, (entry, exit_), boundary):
+        return None
+    return curve, points, from_trim, to_trim
+
+
+def _loop_supported_by_headland(origin, destination, headland, settings, boundary, check):
+    compact = None
+    if settings.loop_openings_from_passes and settings.loop_openings is not None:
+        compact = _loop_with_independent_cuts(origin, destination, headland, settings, boundary)
+    cut = settings.loop_cut
+    available = min(origin.length, destination.length)
+    rejected_boundary = False
+    exhausted = False
+    seen = set()
+    for _ in range(12):
+        check()
+        key = round(cut, 6)
+        if key in seen:
+            break
+        seen.add(key)
+        if cut >= available - EPS:
+            return (compact, "") if compact is not None else (None, "recorte_lazo")
+        station = origin.length - cut
+        start, end = origin.point(station), destination.point(cut)
+        heading, arrival = origin.heading(station, True), destination.heading(cut, False)
+        profile = HeadlandProfile(headland, start, heading)
+        placed = None
+        next_cut = None
+
+        def allowed(curve, points, start=start, end=end, heading=heading, arrival=arrival, profile=profile, cut=cut):
+            nonlocal rejected_boundary, exhausted, placed, next_cut
+            overrun = profile.overrun(points)
+            if overrun is None:
+                return False
+            crown = profile.overrun(curve.arcs[1].points(settings.vertex_spacing))
+            if crown is None:
+                return False
+            effective = max(settings.loop_cut, cut + overrun)
+            shift = effective - cut
+            if shift - crown > settings.tolerance + EPS:
+                return False
+            if effective >= available - EPS:
+                exhausted = True
+                return False
+            movement = heading * -shift
+            retained_origin = origin.length - effective
+            new_start, new_end = origin.point(retained_origin), destination.point(effective)
+            if ((start + movement - new_start).norm() > EPS or (end + movement - new_end).norm() > EPS
+                    or heading.dot(origin.heading(retained_origin, True)) < 1 - EPS
+                    or arrival.dot(destination.heading(effective, False)) < 1 - EPS):
+                if placed is not None or round(effective, 6) in seen:
+                    return False
+                placed, next_cut = None, effective
+                return True
+            moved = join_points((new_start,), (point + movement for point in points[1:-1]), (new_end,))
+            arms = (as_geometry(origin.slice(0, retained_origin)),
+                    as_geometry(destination.slice(effective, destination.length)))
+            reason = _loop_rejection(as_geometry(moved), arms, (new_start, new_end), boundary)
+            if reason:
+                rejected_boundary |= reason == "fuera_del_limite"
+                return False
+            arcs = tuple(replace(arc, center=arc.center + movement, start=arc.start + movement, end=arc.end + movement)
+                         for arc in curve.arcs)
+            placed, next_cut = (replace(curve, arcs=arcs), moved, effective), None
+            return True
+
+        find_loop(start, heading, end, arrival, settings.minimum, settings.vertex_spacing,
+                  settings.loop_openings, allowed, check, from_passes=settings.loop_openings_from_passes)
+        if placed is not None:
+            if compact is not None and compact[2] <= placed[2] + EPS and compact[3] < placed[2] - EPS:
+                return compact, ""
+            curve, points, effective = placed
+            return (curve, points, effective, effective), ""
+        if next_cut is None:
+            break
+        cut = next_cut
+    if compact is not None:
+        return compact, ""
+    if rejected_boundary:
+        return None, "fuera_del_limite"
+    return None, "recorte_lazo" if exhausted else "lazo_cabecera"
+
+
+def _loop_candidates(headlands, origin, destination, settings, boundary, check):
+    matches, reason = headlands.resolve(origin.points[-1], destination.points[0], settings.tolerance)
+    if not matches:
+        return (), reason, ()
+    options, failures = [], []
+    place = _loop_supported_by_headland if settings.loop_on_headland else _loop_at_endpoints
+    for match in matches:
+        headland = match.line
+        reach = 2 * settings.minimum + sum(settings.loop_openings or ())
+        section = headland.slice(max(0.0, match.departure - reach), min(headland.length, match.arrival + reach))
+        found, reason = place(origin, destination, section, settings, boundary, check)
+        if found is None:
+            failures.append(reason)
+        else:
+            curve, points, from_trim, to_trim = found
+            reverse = headland.reverse()
+            turn = Maneuver(
+                points, from_trim, to_trim, curve.length, match.identifiers, None, None,
+                junction_angle(reverse, reverse.length - match.departure, origin.reverse()),
+                junction_angle(headland, match.arrival, destination), loop=curve, loop_openings=settings.loop_openings,
+                loop_on_headland=settings.loop_on_headland,
+                loop_openings_from_passes=settings.loop_openings_from_passes,
+            )
+            error = sum((a - b) ** 2 for a, b in zip(turn.actual_loop_openings, settings.loop_openings or ()))
+            options.append(((error, curve.length), turn))
+    if not options:
+        order = ("fuera_del_limite", "lazo_cabecera", "recorte_lazo", "lazo_inviable")
+        return (), min(failures, key=order.index), ()
+    _, turn = min(options, key=lambda option: option[0])
+    return (turn,), "", ()
+
+
+def _candidates(headlands, origin, destination, settings, boundary, check, source_turn=(),
+                bota_ends=(False, False), fillet_radius=None, override=DEFAULT_TURN_OVERRIDE, anchor_shift=0.0):
+    origin = origin.reverse()
+    matches, reason = headlands.resolve(origin.points[0], destination.points[0], settings.tolerance)
+    if not matches:
+        return (), reason, ()
+    candidates = []
+    rejected_boundary = False
+    rejected_headland = False
+    smoothed = {}
+    fillet_radius = settings.fillet_upper if fillet_radius is None else fillet_radius
+    for match in matches:
+        left, right, departure_angle, arrival_angle = _connections(
+            match, origin, destination, settings, check, bota_ends, fillet_radius, override, anchor_shift,
+        )
+        if not anchor_shift and source_turn and override == DEFAULT_TURN_OVERRIDE and match.arrival - match.departure > EPS:
+            trace = as_geometry(source_turn)
+            reference = as_geometry(match.line.slice(match.departure, match.arrival))
+            if _within(trace, reference.buffer(settings.tolerance + 0.001, 8)):
+                if boundary is None or _within(trace, boundary):
+                    candidates.append(Maneuver(source_turn, 0.0, 0.0, trace.length(),
+                                               match.identifiers, None, None, departure_angle, arrival_angle,
+                                               source_reused=True))
+                else:
+                    rejected_boundary = True
+        for first, last in product(left, right):
+            check()
+            shift = max(first.anchor_shift, last.anchor_shift)
+            if anchor_shift and not shift:
+                continue
+            start, end = match.line.length - first.head_station, last.head_station
+            if start > end + EPS:
+                continue
+            key = (id(match.line), start, end)
+            if key not in smoothed:
+                smoothed[key] = smooth_headland(
+                    match.line.slice(start, end), settings.minimum, settings.tolerance, settings.vertex_spacing,
+                )
+            middle = smoothed[key]
+            if middle is None:
+                rejected_headland = True
+                continue
+            points = join_points(reversed(first.points), middle, last.points)
+            if len(points) < 2:
+                continue
+            if boundary is not None and not _within(as_geometry(points), boundary):
+                rejected_boundary = True
+                continue
+            length = sum((b - a).norm() for a, b in pairwise(points))
+            concordances = {end.fillet_radius for end in (first, last) if end.bota_radius is not None}
+            concordance = next(iter(concordances)) if len(concordances) == 1 else None
+            candidates.append(Maneuver(points, first.guide_station, last.guide_station, length,
+                                       match.identifiers, first.bota_radius, last.bota_radius,
+                                       departure_angle, arrival_angle, concordance,
+                                       first.fillet_radius, last.fillet_radius,
+                                       departure_straight=first.straight if first.bota_radius is not None else None,
+                                       arrival_straight=last.straight if last.bota_radius is not None else None,
+                                       headland_shift=shift))
+
+    # Preserve viable trim alternatives and radius diversity for the route search.
+    groups = {}
+    order = _recovery_priority if anchor_shift else lambda option: (option.bota_count, option.length)
+    for candidate in sorted(candidates, key=order):
+        key = (candidate.fixed_radius, candidate.variable_radius)
+        groups.setdefault(key, []).append(candidate)
+    selected = tuple(candidate for group in groups.values() for candidate in group[:8])
+    reason = "fuera_del_limite" if rejected_boundary else "giro_inviable"
+    if reason == "giro_inviable":
+        if rejected_headland:
+            reason = "cabecera_sin_espacio"
+        elif override != DEFAULT_TURN_OVERRIDE:
+            reason = "ajuste_inviable"
+    areas = ()
+    if selected and (settings.mode == "BOTA" or override.forces_bota):
+        areas = _turn_areas(matches[0].line, origin, destination, selected, settings.width)
+    return selected, "" if selected else reason, areas
+
+
+def _recovery_priority(option):
+    straights = option.departure_straight, option.arrival_straight
+    return (option.bota_count, sum(length == 0 for length in straights),
+            -sum(length or 0 for length in straights), option.length)
+
+
+def _fits(previous, following, line):
+    start = previous.to_trim if previous else 0.0
+    end = following.from_trim if following else 0.0
+    return start + end < line.length - EPS
+
+
+def _initial_route(candidates, lines, check):
+    """Pick the maximum number of compatible adjacent transitions."""
+    states = [((0, 0, 0.0), None, None)]
+    for index, options in enumerate(candidates):
+        check()
+        next_states = []
+        states.sort(key=lambda state: state[0])
+        for option in (*options, None):
+            if not _fits(option, None, lines[index + 1]):
+                continue
+            for state in states:
+                score, previous, _ = state
+                if _fits(previous, option, lines[index]):
+                    delta = (-1, option.bota_count, option.length) if option else (0, 0, 0.0)
+                    next_states.append((tuple(a + b for a, b in zip(score, delta)), option, state))
+                    break
+        states = next_states
+    state = min(states, key=lambda item: item[0])
+    route = []
+    while state[2] is not None:
+        _, option, state = state
+        route.append(option)
+    return tuple(reversed(route))
+
+
+def _pass_geometries(lines, choices):
+    geometries = []
+    for index, line in enumerate(lines):
+        before = choices[index - 1] if index else None
+        after = choices[index] if index < len(choices) else None
+        start = before.to_trim if before else 0.0
+        end = line.length - (after.from_trim if after else 0.0)
+        geometries.append(line.slice(start, end))
+    return tuple(geometries)
+
+
+def route_sections(geometries, choices):
+    """Yield the first and last passage numbers and geometry of each connected section."""
+    parts = []
+    first = 1
+    for index, geometry in enumerate(geometries, start=1):
+        parts.append(geometry)
+        if index > len(choices) or choices[index - 1] is None:
+            yield first, index, join_points(*parts)
+            parts.clear()
+            first = index + 1
+        else:
+            parts.append(choices[index - 1].points)
+
+
+def _turn_gap(lines, index, maneuver, before, after, area, width):
+    origin, destination = lines[index:index + 2]
+    approach = origin.slice(before.to_trim if before else 0.0, origin.length - maneuver.from_trim)
+    exit_ = destination.slice(maneuver.to_trim, destination.length - (after.from_trim if after else 0.0))
+    points = join_points(approach, maneuver.points, exit_)
+    footprint = _swath(points, width)
+    remaining = area.difference(footprint)
+    if remaining.lastError():
+        raise ValueError(remaining.lastError())
+    return remaining
+
+
+def _uncovered_at_ends(remaining, areas):
+    gaps = tuple(remaining.intersection(area) for area in areas)
+    for gap in gaps:
+        if gap.lastError():
+            raise ValueError(gap.lastError())
+    return tuple(gap.area() for gap in gaps)
+
+
+def _coverage_areas(turn_areas, target):
+    regions = []
+    for areas in turn_areas:
+        if target is not None:
+            areas = tuple(area.intersection(target) for area in areas)
+        for area in areas:
+            if area.lastError():
+                raise ValueError(area.lastError())
+        region = QgsGeometry.unaryUnion([area for area in areas if area.area() > 0])
+        if region.lastError():
+            raise ValueError(region.lastError())
+        regions.append((areas, region))
+    return regions
+
+
+def _recover_headland_turn(options_at, lines, index, before, after, settings, target, check):
+    limit = min(settings.tolerance, settings.guide_clearance)
+    if limit <= EPS:
+        return None, ()
+    for radius in settings.fillet_radii():
+        for fraction in (0.1, 0.25, 0.5, 1.0):
+            check()
+            options, _, areas = options_at(index, (True, True), radius, limit * fraction)
+            if not options:
+                continue
+            _, region = _coverage_areas([areas], target)[0]
+            for option in sorted(options, key=_recovery_priority):
+                check()
+                if not (_fits(before, option, lines[index]) and _fits(option, after, lines[index + 1])):
+                    continue
+                if (region.isEmpty()
+                        or _turn_gap(lines, index, option, before, after, region, settings.width).area()
+                        <= AREA_TOLERANCE):
+                    return option, areas
+    return None, ()
+
+
+def _optimize(initial, candidates, regions, lines, settings, check, budget):
+    best = list(initial)
+    evaluations = 0
+    active = sum(bool(options) for options in candidates)
+    per_slot = max(1, budget // max(1, 2 * active))
+    for sweep in range(2):
+        improved = False
+        indices = range(len(best)) if sweep == 0 else reversed(range(len(best)))
+        for index in indices:
+            check()
+            old = best[index]
+            if old is None or not candidates[index]:
+                continue
+            before = best[index - 1] if index else None
+            after = best[index + 1] if index + 1 < len(best) else None
+            areas, region = regions[index]
+            if region.isEmpty():
+                continue
+            remaining = _turn_gap(lines, index, old, before, after, region, settings.width)
+            uncovered = _uncovered_at_ends(remaining, areas)
+            if max(uncovered) <= AREA_TOLERANCE:
+                continue
+            attempts = 0
+            # Interleave geometries at distinct radii before refining the same radius.
+            by_radius = {}
+            for option in candidates[index]:
+                by_radius.setdefault((option.fixed_radius, option.variable_radius), []).append(option)
+            options = sorted((option.bota_count, rank, group, option) for group, items in enumerate(by_radius.values())
+                             for rank, option in enumerate(items))
+            for _, _, _, option in options:
+                if attempts >= per_slot or evaluations >= budget:
+                    break
+                current = best[index]
+                if (option is current or not _fits(before, option, lines[index])
+                        or not _fits(option, after, lines[index + 1])):
+                    continue
+                gap = _turn_gap(lines, index, option, before, after, region, settings.width)
+                evaluations += 1
+                attempts += 1
+                proposed = _uncovered_at_ends(gap, areas)
+                saved = tuple(a - b for a, b in zip(uncovered, proposed))
+                added_bota = (current.fixed_radius is None and option.fixed_radius is not None,
+                              current.variable_radius is None and option.variable_radius is not None)
+                if any(delta < -AREA_TOLERANCE for delta in saved):
+                    continue
+                # Keep the angular fillet when a BOTA would only reduce the gap.
+                if any(added and (delta <= AREA_TOLERANCE or left_over > AREA_TOLERANCE)
+                       for added, delta, left_over in zip(added_bota, saved, proposed)):
+                    continue
+                if option.bota_count or current.bota_count:
+                    new_holes = gap.difference(remaining)
+                    if new_holes.lastError():
+                        raise ValueError(new_holes.lastError())
+                    if new_holes.area() > AREA_TOLERANCE:
+                        continue
+                priority = (option.bota_count, -(option.fillet_radius or 0), option.length)
+                current_priority = (current.bota_count, -(current.fillet_radius or 0), current.length)
+                if any(delta > AREA_TOLERANCE for delta in saved) or priority < current_priority:
+                    best[index] = option
+                    uncovered = proposed
+                    remaining = gap
+                    improved = True
+        if not improved:
+            break
+    return tuple(best), evaluations
+
+
+def _evaluate_turns(choices, regions, lines, settings, check):
+    coverage = []
+    for index, (maneuver, (areas, region)) in enumerate(zip(choices, regions)):
+        check()
+        if maneuver is None or region.isEmpty():
+            coverage.append(None)
+            continue
+        before = choices[index - 1] if index else None
+        after = choices[index + 1] if index + 1 < len(choices) else None
+        gap = _turn_gap(lines, index, maneuver, before, after, region, settings.width)
+        if gap.area() <= AREA_TOLERANCE:
+            gap = QgsGeometry()
+        passage_gaps = tuple(gap.intersection(area) for area in areas) if not gap.isEmpty() else ()
+        for passage_gap in passage_gaps:
+            if passage_gap.lastError():
+                raise ValueError(passage_gap.lastError())
+        coverage.append(TurnCoverage(region, gap, passage_gaps))
+    evaluated = [item for item in coverage if item is not None]
+    if not evaluated:
+        return tuple(coverage), None, None
+    # Preserve the per-turn diagnostics even where neighboring regions overlap.
+    total = QgsGeometry.unaryUnion([item.area for item in evaluated])
+    gaps = QgsGeometry.unaryUnion([item.gap for item in evaluated if not item.gap.isEmpty()])
+    if total.lastError() or gaps.lastError():
+        raise ValueError(total.lastError() or gaps.lastError())
+    return tuple(coverage), gaps, total.area()
+
+
+def generate(passages, headers, settings, target=None, boundary=None,
+             cancelled=lambda: False, progress=lambda _: None, overrides=None):
+    overrides = overrides or {}
+    if settings.mode == "Lazo" and overrides:
+        raise ValueError("Los ajustes por empalme se aplican en Simple y BOTA.")
+    if settings.mode == "Lazo":
+        target = None
+    forced_bota = any(turn.forces_bota for turn in overrides.values())
+    settings.validate(forced_bota)
+    if not passages:
+        raise ValueError("Selecciona al menos una pasada.")
+    for index, override in overrides.items():
+        if not 0 <= index < len(passages) - 1:
+            raise ValueError("El salto ajustado ya no pertenece al recorrido.")
+        override.departure.validate(settings.minimum)
+        override.arrival.validate(settings.minimum)
+    for polygon in (target, boundary):
+        if polygon is not None and (polygon.isEmpty() or not polygon.isGeosValid()):
+            raise ValueError("El polígono seleccionado tiene una geometría inválida.")
+
+    def check():
+        if cancelled():
+            raise Cancelled()
+
+    headlands = Headlands(headers)
+    lines, directions = orient(passages, headlands, settings.tolerance)
+    candidates, reasons, turn_areas = [], [], []
+    source_turns = []
+
+    def options_at(index, bota_ends=(False, False), fillet_radius=None, anchor_shift=0.0):
+        origin, destination = lines[index:index + 2]
+        if settings.mode == "Lazo":
+            return _loop_candidates(headlands, origin, destination, settings, boundary, check)
+        if settings.mode == "Simple":
+            bota_ends = False, False
+        return _candidates(
+            headlands, origin, destination, settings, boundary, check, source_turns[index], bota_ends, fillet_radius,
+            overrides.get(index, DEFAULT_TURN_OVERRIDE), anchor_shift,
+        )
+
+    for index in range(len(lines) - 1):
+        check()
+        source_turn = ()
+        if settings.mode != "Lazo" and directions[index] == directions[index + 1]:
+            source_turn = _source_turn(passages[index], passages[index + 1], directions[index], settings.minimum)
+        source_turns.append(source_turn)
+        options, reason, areas = options_at(index)
+        candidates.append(options)
+        reasons.append(reason)
+        turn_areas.append(areas)
+        progress(50 * (index + 1) / (len(lines) - 1))
+
+    choices = _initial_route(candidates, lines, check)
+    remaining, area, evaluations, coverage = None, None, 0, ()
+    if settings.mode == "BOTA" or forced_bota:
+        radii = settings.fillet_radii()
+        # A dislocated turn can supply a geometrically valid connection when
+        # no normal turn fits. Keep the normal turns already found.
+        choices = list(choices)
+        for index, choice in enumerate(choices):
+            if choice is not None or reasons[index] in {"sin_cabecera", "cabecera_ambigua"}:
+                continue
+            if settings.mode == "Simple" and not overrides.get(index, DEFAULT_TURN_OVERRIDE).forces_bota:
+                continue
+            before = choices[index - 1] if index else None
+            after = choices[index + 1] if index + 1 < len(choices) else None
+            retry_headland = reasons[index] == "cabecera_sin_espacio"
+            for radius in radii:
+                check()
+                options, reason, areas = options_at(index, (True, True), radius)
+                if reason:
+                    reasons[index] = reason
+                retry_headland |= reason == "cabecera_sin_espacio"
+                viable = [option for option in options
+                          if _fits(before, option, lines[index]) and _fits(option, after, lines[index + 1])]
+                if viable:
+                    choices[index] = min(viable, key=lambda option: (option.bota_count, option.length))
+                    turn_areas[index] = areas
+                    break
+            if choices[index] is None and retry_headland:
+                choice, areas = _recover_headland_turn(options_at, lines, index, before, after, settings, target, check)
+                if choice is not None:
+                    choices[index], turn_areas[index] = choice, areas
+                elif reasons[index] not in {"fuera_del_limite", "sin_cabecera", "cabecera_ambigua"}:
+                    reasons[index] = "cabecera_sin_espacio"
+
+        # Search one concordance radius at a time. A fully covered turn is
+        # excluded from later stages so its larger radius is preserved.
+        regions = _coverage_areas(turn_areas, target)
+        for stage, radius in enumerate(radii):
+            check()
+            if evaluations >= EVALUATION_LIMIT:
+                break
+            stage_options = [()] * len(choices)
+            has_gaps = False
+            for index, (choice, (areas, region)) in enumerate(zip(choices, regions)):
+                check()
+                if choice is None or region.isEmpty():
+                    continue
+                before = choices[index - 1] if index else None
+                after = choices[index + 1] if index + 1 < len(choices) else None
+                gap = _turn_gap(lines, index, choice, before, after, region, settings.width)
+                departure_gap, arrival_gap = _uncovered_at_ends(gap, areas)
+                if max(departure_gap, arrival_gap) <= AREA_TOLERANCE:
+                    continue
+                override = overrides.get(index, DEFAULT_TURN_OVERRIDE)
+                ends = (departure_gap > AREA_TOLERANCE or choice.fixed_radius is not None,
+                        arrival_gap > AREA_TOLERANCE or choice.variable_radius is not None)
+                ends = tuple(needed and (end.kind == "bota3" or (end.kind == "auto" and settings.mode == "BOTA"))
+                             for needed, end in zip(ends, (override.departure, override.arrival)))
+                if not any(ends):
+                    continue
+                if stage and all(not needed or end.radius is not None
+                                 for needed, end in zip(ends, (override.departure, override.arrival))):
+                    continue
+                has_gaps = True
+                options, _, areas = options_at(index, ends, radius)
+                if any(option.bota_count for option in options):
+                    stage_options[index], turn_areas[index] = options, areas
+            if not has_gaps:
+                break
+            if any(stage_options):
+                regions = _coverage_areas(turn_areas, target)
+                available = EVALUATION_LIMIT - evaluations
+                budget = max(1, available // (len(radii) - stage))
+                choices, used = _optimize(choices, stage_options, regions, lines, settings, check, budget)
+                evaluations += used
+            progress(50 + 48 * (stage + 1) / len(radii))
+    choices = tuple(
+        replace(choice, points=densify(choice.points, settings.vertex_spacing,
+                                       minimum_spacing=settings.minimum_vertex_spacing if choice.bota_count else 0.0))
+        if choice else None for choice in choices
+    )
+    if settings.mode == "BOTA" or forced_bota:
+        coverage, remaining, area = _evaluate_turns(choices, regions, lines, settings, check)
+    geometries = _pass_geometries(lines, choices)
+    pending = tuple("" if choice else reason or "recortes_incompatibles" for choice, reason in zip(choices, reasons))
+    progress(100)
+    return Result(tuple(passages), directions, geometries, choices, pending, remaining, area, evaluations, coverage)

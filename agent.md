@@ -1,0 +1,81 @@
+# QBotaHelp
+
+QBotaHelp es un complemento Python para QGIS 4.2. Genera y revisa recorridos de maquinaria a partir de pasadas y cabeceras seleccionadas en el mapa. Las pruebas se ejecutan con QGIS 4.2.3 en Windows.
+
+## Redacción
+
+Usa la skill humanizer para revisar los textos de QBotaHelp en el idioma de sus lectores. Escribe de forma directa y conserva los términos de campo, los nombres de controles, las cifras y los enlaces.
+
+El panel permite cambiar entre español y portugués de Brasil desde el menú de la bandera. Para los textos nuevos de la interfaz, pasa el original en español por `tr()` y añade la traducción en `qbotahelp/pt_br.py`. Usa los datos de los selectores para decidir el modo de maniobra. Las capas publicadas muestran nombres y alias en el idioma elegido, con los mismos identificadores de campo.
+
+## Selección y recorrido
+
+- En el panel, abre **Configurar parámetros** desde **Preferencias**. Las pestañas siguen el orden de BOTAC para los controles que usa QBotaHelp. Primero aparecen los parámetros compartidos, luego BOTA3 y BOTAFILLET. El modo de maniobra y la selección del mapa quedan en el panel.
+- En **Configurar parámetros** se crean, editan, renombran y eliminan perfiles de máquina. Cada perfil guarda los parámetros de las tres pestañas en el perfil de usuario de QGIS. El selector **Máquina** del panel activa un perfil y su nombre identifica los recorridos nuevos. Al actualizar desde una versión anterior, la tabla BOTAFILLET existente se recupera en **Máquina 1**. Los perfiles **PV John Deere 36,576M** y **PV CaseIH 30M** se incorporan una sola vez y respetan los perfiles existentes.
+- El usuario marca las cabeceras y después las pasadas en el orden de trabajo. La selección depende de la geometría elegida, sea cual sea el nombre de la capa. Las pasadas pueden pertenecer a distintas capas o ser tramos de una misma polilínea.
+- QBotaHelp conserva el punto elegido en cada pasada y vuelve a delimitar el tramo si cambia la selección de cabeceras. Usa el cruce real como extremo de la pasada y conserva el extremo original cuando ya termina dentro de la tolerancia. Un tramo que solo pasa cerca de la cabecera sigue siendo parte de la pasada. Si la línea coincide con la cabecera o vuelve en sentido contrario dentro de la tolerancia, el cálculo conserva el tramo necesario para comprobar si puede reutilizar el giro dibujado.
+- Cada clic agrega una pasada. La secuencia `1 → 6 → 1 → 2` contiene cuatro pasadas. La línea 1 puede tener un sentido y unos empalmes distintos en cada aparición. Los números del mapa deben coincidir con los de la lista. Si una línea se repite, su etiqueta reúne los números correspondientes.
+- En **Marcar pasadas**, un arrastre con el botón izquierdo agrega las pasadas que cruza en el orden del trazo. Cada pasada se agrega una sola vez por arrastre. El usuario puede incorporarla otra vez con otro arrastre o clic.
+- **Orden de pasadas** muestra el orden aplicado en el mapa antes de generar. **1-3-5-2-4** opera en bloques de hasta cinco pasadas y **Cada N** recorre primero cada grupo separado por N posiciones. Ambos patrones conservan todas las apariciones seleccionadas.
+- El mapa muestra **Inicio propuesto** al seleccionar la primera pasada. El extremo se confirma con **Marcar inicio** y el marcador cambia a **Inicio**. QBotaHelp propone el sentido de las siguientes pasadas y permite invertirlo. Cada salto se evalúa entre el extremo de salida y el extremo de entrada previstos.
+- **QBotaHelp manual** permite unir una cabecera con una sola pasada. Cada clic define el brazo que se conserva. Se puede invertir el sentido del recorrido y elegir **Automático**, **BOTAFILLET** o **BOTA3** para ese empalme. Los resultados se agregan a la capa editable **QBotaHelp · Empalmes manuales** con los radios aplicados. Las geometrías originales y la selección del recorrido se conservan.
+- Un giro requiere una cabecera seleccionada que conecte ambos extremos. Se admite una cadena inequívoca de tramos unidos por sus extremos. Si falta cabecera, la conexión es ambigua o el giro es inviable, se omite ese giro y se registra el motivo. El cálculo continúa desde la siguiente pasada en su sentido previsto. La capa **Recorrido** queda cortada en ese salto.
+
+## Geometría de las maniobras
+
+- Cada maniobra tiene dos empalmes independientes. Uno une la pasada de salida con la cabecera y el otro une la cabecera con la pasada siguiente. El tramo entre ambos sigue la cabecera seleccionada.
+- Calcula el ángulo interior entre los brazos que conserva el recorrido. Usa un CRS proyectado en metros y comprueba que la máquina avance hacia adelante, que las uniones sean tangentes y que se respete el radio mínimo. Los recortes de las maniobras contiguas deben caber en la pasada que comparten. Si el usuario selecciona un límite de circulación, comprueba el eje del giro contra ese polígono.
+- Si los redondeos individuales de vértices cercanos de la cabecera se solapan, QBotaHelp prueba un arco tangente común para ese grupo. El arco respeta el radio mínimo de la máquina y la tolerancia de la cabecera en ambos sentidos.
+- La distancia máxima entre vértices se aplica a los arcos, las rectas y el tramo de cabecera que forman la maniobra. Conserva los extremos y las tangencias. Las curvas pueden requerir vértices más próximos para respetar la precisión geométrica.
+- **BOTA3** permite indicar una separación mínima entre vértices del arco principal, la recta intermedia y la concordancia. Se mide sobre los segmentos que se publican en QGIS y se aplica según el espacio disponible entre las tangencias. El margen de seguridad se suma a la mitad del ancho de la máquina al calcular el desfase de la línea guía.
+- **Lazo** usa la cabecera común y recorta A metros en cada extremo de las pasadas del recorrido. El primer arco desplaza la salida hacia el lado opuesto a la siguiente pasada y la cabeza redondeada cambia el sentido de giro para entrar en ella por tangencia. Con abertura personalizada, busca aproximarse a las distancias izquierda y derecha medidas en el sentido de avance de la pasada de salida. Si la entrada queda fuera de la abertura pedida, usa la separación inevitable para ese lado y conserva la meta del lado de la salida. **Maniobras** guarda las metas, las aberturas logradas, el recorte y el radio central. Su criterio de aceptación es geométrico, igual que en **Simple**.
+- La **Ubicación del lazo** puede ser **Final de las pasadas** o **Sobre la cabecera**. La primera aplica el recorte A indicado. La segunda usa A como mínimo y puede incrementarlo para apoyar la cabeza del lazo en la cabecera seleccionada. **Maniobras** guarda la ubicación y el recorte aplicado.
+- La abertura **Desde las pasadas** mide el sobrante en cada borde del par de pasadas, mirando en el sentido de salida. Con una separación de 30 m, pedir 5 m y 10 m produce un ancho total de 45 m si la geometría lo permite. **Desde el eje de salida** permite medir ambas aberturas desde el eje de la pasada de salida. Las medidas pedidas y logradas se publican en la misma referencia.
+- Con **Sobre la cabecera** y abertura **Desde las pasadas**, si los tramos son paralelos, QBotaHelp prueba tangencias independientes para incorporar antes la máquina a la siguiente pasada, con el radio mínimo y la abertura configurada. **Maniobras** publica el recorte de salida en `recorte_a_m` y el de entrada en `recorte_entrada_m`.
+- **BOTAFILLET** es el primer intento automático. Las franjas angulares predeterminadas provienen de BotaHelp. La pestaña **BOTAFILLET** de **Configurar parámetros** permite editar los rangos y radios de cada máquina. Fuera de las franjas, o si el radio angular no cabe, se prueba el radio mínimo de la máquina.
+- **BOTA3** se evalúa después de BOTAFILLET. Si hay un giro normal viable, prueba BOTA3 solo en el extremo con un hueco y conserva la variante que lo cierre sin abrir otro. Si el giro normal no cabe, BOTA3 también puede aportar una conexión viable. La cobertura que quede pendiente se informa en el resultado.
+- BOTA3 usa el cruce de los desfases de las curvas reales de la cabecera y la guía. La geometría combina un arco principal, una recta intermedia opcional y una concordancia tangente. El alcance exterior del arco principal es su radio más la mitad del ancho de trabajo. En cabeceras segmentadas, verifica las tangencias en vértices y comprueba la cobertura de cualquier variante antes de aceptarla.
+- Si ningún giro BOTA encaja porque falta espacio para redondear la cabecera, prueba desplazar la tangencia del arco principal sobre el mismo segmento. El desplazamiento se limita a la tolerancia configurada y a la holgura de BOTA3. Conserva los radios y solo acepta la variante si conecta con las otras maniobras, cumple el límite de circulación y cierra la cobertura evaluada. La capa **Maniobras** registra las rectas intermedias y el desplazamiento máximo de la tangencia.
+- En automático, el arco principal de BOTA3 hacia la cabecera tiene un radio fijo y el arco desde la cabecera admite un rango. Para la concordancia se prueba primero el máximo y se baja dentro del rango hasta resolver la cobertura. El radio aplicado queda en los atributos de la maniobra.
+- El usuario puede elegir **Automático**, **BOTAFILLET** o **BOTA3** por empalme. Un ajuste manual puede fijar el radio de concordancia y, en BOTA3, el radio principal. Si el ajuste pedido no cabe, regístralo como inviable. Conserva su asociación con las dos apariciones del salto al editar la secuencia.
+
+QBotaHelp adapta las rutinas `BOTA3` y `BOTAFILLET` de `bota_help.lsp` al encadenamiento de pasadas en QGIS. Consulta esas rutinas al modificar la geometría. El paquete incluye la [licencia de BotaHelp](qbotahelp/BOTAHELP-LICENSE.txt). [Proyecto BotaHelp](https://github.com/MaiconJ97/BotaHelp)
+
+## Cobertura y publicación
+
+- La cabecera se considera cubierta por una pasada propia con el ancho de trabajo configurado. Evalúa la franja de cada pasada conectada que queda fuera de esa cobertura, cerca de su empalme. Un polígono de recorte opcional puede limitar la superficie evaluada.
+- Calcula los huecos sobre la huella del recorrido resultante, con las pasadas recortadas y las maniobras válidas. Mide y registra los huecos por salto y por pasada. Un porcentaje completo se refiere a la cobertura geométrica de esas franjas.
+- Cada generación crea un grupo nuevo de capas temporales, incluso para la misma máquina. Conserva los grupos anteriores y lee las capas de entrada sin modificarlas. El grupo contiene **Recorrido**, **Pasadas**, **Maniobras**, **Saltos pendientes** y **Números de pasada**. Cuando se evalúa cobertura, también contiene **Huecos de cobertura**.
+- **Recorrido** es editable en QGIS. Tras una edición manual, las capas de detalle y de cobertura siguen mostrando el cálculo original.
+
+## Código
+
+| Archivo | Responsabilidad |
+| --- | --- |
+| [qbotahelp/plugin.py](qbotahelp/plugin.py) | Panel de QGIS, clics en el mapa, secuencia y ajustes por empalme. |
+| [qbotahelp/preferences.py](qbotahelp/preferences.py) | Gestión de perfiles y edición de parámetros compartidos, BOTA3 y BOTAFILLET. |
+| [qbotahelp/profiles.py](qbotahelp/profiles.py) | Guardado y recuperación de perfiles de máquina en QGIS. |
+| [qbotahelp/fillet_config.py](qbotahelp/fillet_config.py) | Editor de rangos y radios de BOTAFILLET. |
+| [qbotahelp/planner.py](qbotahelp/planner.py) | Sentidos, candidatos de giro, selección de radios, recortes y cobertura. |
+| [qbotahelp/turns.py](qbotahelp/turns.py) | Geometría de BOTAFILLET y BOTA3. |
+| [qbotahelp/geometry.py](qbotahelp/geometry.py) y [qbotahelp/headlands.py](qbotahelp/headlands.py) | Geometría plana y búsqueda de cabeceras comunes. |
+| [qbotahelp/qgis_io.py](qbotahelp/qgis_io.py) | Lectura de geometrías, tarea de cálculo y publicación de capas. |
+| [qbotahelp/labels.py](qbotahelp/labels.py) | Etiquetas durante la selección y numeración de las capas publicadas. |
+| [qbotahelp/metadata.txt](qbotahelp/metadata.txt) | Metadatos y versión del complemento. |
+
+El cálculo se ejecuta en un `QgsTask` cancelable con copias de las entradas. La publicación de capas y los cambios de interfaz se hacen en el hilo principal de QGIS.
+
+## Verificación y distribución
+
+Desde la raíz del proyecto, ejecuta las pruebas con el Python de QGIS. Ajusta la ruta a la instalación local si corresponde.
+
+```powershell
+$env:PYTHONDONTWRITEBYTECODE = '1'
+& 'C:/Program Files/QGIS 4.2.3/bin/python-qgis.bat' -m unittest discover -s tests -v
+ruff check --no-cache qbotahelp tests
+```
+
+- Al cambiar el motor, comprueba en [tests/test_planner.py](tests/test_planner.py) las tangencias, los radios, los giros en vértices, las pasadas repetidas y los saltos pendientes.
+- Al cambiar el flujo de QGIS, comprueba en [tests/test_plugin.py](tests/test_plugin.py) la selección por clic, los ajustes por empalme, la conservación de grupos y la numeración renderizada.
+- Para cambios de cobertura, compara la geometría de los huecos de la misma selección antes y después. `PulverizacaoFinal.dwg` es una referencia real para comprobar cabeceras curvas y el salto entre las pasadas 7 y 8 de la selección de 13 pasadas.
+- Para distribuir una versión, empaqueta el directorio `qbotahelp/` como raíz del ZIP `QBotaHelp-<versión>.zip` e incluye `qbotahelp/metadata.txt` y `qbotahelp/__init__.py`. Copia la [licencia MIT de QBotaHelp](LICENSE) como `qbotahelp/LICENSE` dentro del ZIP e incluye el aviso de BotaHelp. Excluye cachés de Python y archivos de prueba. Comprueba que QGIS cargue el complemento desde el ZIP generado.

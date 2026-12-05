@@ -15,6 +15,8 @@ class Match:
 
 
 class Headlands:
+    """Index selected headlands and the endpoints where their line parts join."""
+
     def __init__(self, selected):
         self.selected = tuple(selected)
         nodes = []
@@ -90,6 +92,7 @@ class Headlands:
         return hits
 
     def resolve(self, start, end, tolerance):
+        """Return the nearest unambiguous travel-oriented matches and a reason code."""
         options = []
         for first, start_station, start_error in self._hits(start, tolerance):
             for last, end_station, end_error in self._hits(end, tolerance):

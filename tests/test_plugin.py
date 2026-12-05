@@ -1,6 +1,8 @@
+import json
 import os
 import time
 import unittest
+from dataclasses import replace
 from itertools import pairwise
 from unittest.mock import patch
 
@@ -32,8 +34,13 @@ from qbotahelp import classFactory
 from qbotahelp.i18n import LANGUAGE_KEY, load_language, tr
 from qbotahelp.preferences import PreferencesDialog
 from qbotahelp.profiles import (
+    CASE_IH,
     DEFAULT_MACHINE,
+    DEFAULT_SETTINGS,
+    JOHN_DEERE,
+    JOHN_DEERE_30,
     LEGACY_BANDS_KEY,
+    PROFILE_KEY,
     MachineProfiles,
     read_profiles,
     save_profiles,
@@ -88,6 +95,7 @@ class PluginTest(unittest.TestCase):
                                 side_effect=lambda: QgsSettings(self.profile_ini, QSettings.Format.IniFormat)))
         self.enterContext(patch("qbotahelp.i18n.QgsSettings",
                                 side_effect=lambda: QgsSettings(self.profile_ini, QSettings.Format.IniFormat)))
+        save_profiles(MachineProfiles(DEFAULT_MACHINE, {DEFAULT_MACHINE: DEFAULT_SETTINGS, **read_profiles().machines}))
         self.project = QgsProject.instance()
         self.project.setCrs(QgsCoordinateReferenceSystem("EPSG:32721"))
         self.iface = TestInterface()
@@ -564,13 +572,17 @@ class PluginTest(unittest.TestCase):
             dialog = QApplication.activeModalWidget()
             dialog.fields["minimum"].setValue(10)
             dialog.fields["width"].setValue(36.578)
+            dialog.fields["bota_turn_vertex_spacing"].setValue(0.6)
             dialog.fillet_bands.table.cellWidget(1, 2).setValue(16)
             with patch("qbotahelp.preferences.QInputDialog.getText", return_value=("Pulverizadora", True)):
                 dialog.new_button.click()
             dialog.fields["minimum"].setValue(12)
             dialog.fields["width"].setValue(28)
             dialog.fields["fixed"].setValue(22)
+            dialog.fields["bota_fillet_vertex_spacing"].setValue(1.25)
+            dialog.fields["minimum_vertex_spacing"].setValue(0.4)
             dialog.fillet_bands.table.cellWidget(1, 2).setValue(18)
+            dialog.fillet_bands.table.cellWidget(1, 3).setValue(0.3)
             dialog.machine_combo.setCurrentText(DEFAULT_MACHINE)
             dialog.accept()
 
@@ -580,9 +592,11 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(saved.active, DEFAULT_MACHINE)
         self.assertEqual(saved.settings.fillet_bands[1], FilletBand(90, 120, 16))
         self.assertEqual(saved.settings.width, 36.578)
+        self.assertEqual(saved.settings.bota_turn_vertex_spacing, 0.6)
         second = saved.machines["Pulverizadora"]
         self.assertEqual((second.minimum, second.width, second.fixed), (12, 28, 22))
-        self.assertEqual(second.fillet_bands[1], FilletBand(90, 120, 18))
+        self.assertEqual((second.bota_fillet_vertex_spacing, second.minimum_vertex_spacing), (1.25, 0.4))
+        self.assertEqual(second.fillet_bands[1], FilletBand(90, 120, 18, 0.3))
 
         headers = self.layer("Cabecera", "LineString", "LINESTRING (-100 0,200 0)")
         guides = self.layer("Pasadas", "LineString", "LINESTRING (0 0,0 -150)", "LINESTRING (80 0,80 -150)")
@@ -596,38 +610,56 @@ class PluginTest(unittest.TestCase):
         self.click(80, -42)
         self.panel.start_picking("start")
         self.click(0, -146)
+        self.assertFalse(self.panel.verify_vertices.isChecked())
         self.panel.run()
         self.wait_for_result()
 
         feature, = self.results()["Maniobras"].getFeatures()
         self.assertEqual((feature["concord_salida_m"], feature["concord_entrada_m"]), (16, 16))
+        self.assertIsNone(feature["vertices_fuera_rango"])
 
         previous_layer = self.results()["Maniobras"]
         self.panel.machine.setCurrentText("Pulverizadora")
         self.assertEqual(read_profiles().active, "Pulverizadora")
+        previous_route = self.results()["Recorrido"]
+        self.panel.verify_vertices.setChecked(True)
         self.panel.run()
         self.wait_for_result()
         self.assertIsNotNone(self.project.mapLayer(previous_layer.id()))
         layer, = [layer for layer in self.project.mapLayersByName("Maniobras") if layer.id() != previous_layer.id()]
         feature, = layer.getFeatures()
         self.assertEqual((feature["concord_salida_m"], feature["concord_entrada_m"]), (18, 18))
+        self.assertGreater(feature["vertices_fuera_rango"], 0)
+        self.assertIn("Separación menor que la mínima", feature["motivo_vertices"])
+        self.assertIn("Maniobras con excepciones de vértices", self.panel.status.text())
+        route, = [layer for layer in self.project.mapLayersByName("Recorrido") if layer.id() != previous_route.id()]
+        route_feature, = route.getFeatures()
+        turn_points = feature.geometry().asPolyline()
+        route_points = route_feature.geometry().asPolyline()
+        start = next(i for i, point in enumerate(route_points) if point.distance(turn_points[0]) < 1e-7)
+        for actual, expected in zip(route_points[start:start + len(turn_points)], turn_points, strict=True):
+            self.assertLess(actual.distance(expected), 1e-7)
         groups = self.project.layerTreeRoot().findGroups()
         self.assertEqual({group.customProperty("iturn/machine") for group in groups},
                          {DEFAULT_MACHINE, "Pulverizadora"})
 
     def test_legacy_botafillet_bands_are_loaded_into_the_default_machine(self):
         settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)
+        settings.remove(PROFILE_KEY)
         settings.setValue(LEGACY_BANDS_KEY, "[[90, 120, 16]]")
         settings.sync()
 
         profiles = read_profiles()
         self.assertEqual(profiles.active, DEFAULT_MACHINE)
         self.assertEqual(profiles.settings.fillet_bands, (FilletBand(90, 120, 16),))
+        self.assertEqual((profiles.settings.bota_turn_vertex_spacing, profiles.settings.bota_fillet_vertex_spacing),
+                         (0, 0))
 
     def test_machine_presets_are_available_in_the_panel(self):
-        john_deere = "PV John Deere 36,576M"
-        case_ih = "PV CaseIH 30M"
-        for name, width, minimum_spacing in ((john_deere, 36.567, 0.7), (case_ih, 30, 1)):
+        cases = ((JOHN_DEERE, 36.567, 0.5, 0.7, (0.7, 1, 1.2, 1.5)),
+                 (JOHN_DEERE_30, 30, 0.5, 0.7, (0.7, 1, 1.2, 1.5)),
+                 (CASE_IH, 30, 0.8, 1.1, (1.1, 1.1, 1.5, 1.5)))
+        for name, width, minimum_spacing, turn_spacing, fillet_spacings in cases:
             with self.subTest(machine=name):
                 self.panel.machine.setCurrentText(name)
                 self.assertEqual(self.panel.profiles.active, name)
@@ -635,8 +667,53 @@ class PluginTest(unittest.TestCase):
                 preset.validate(forced_bota=True)
                 self.assertEqual((preset.minimum, preset.width, preset.guide_clearance), (10, width, 0.150))
                 self.assertEqual((preset.minimum_vertex_spacing, preset.vertex_spacing), (minimum_spacing, 1.5))
+                self.assertEqual((preset.bota_turn_vertex_spacing, preset.bota_fillet_vertex_spacing), (turn_spacing, 0))
+                self.assertEqual(tuple(band.vertex_spacing for band in preset.fillet_bands), fillet_spacings)
                 self.assertEqual(preset.fixed, 10)
-                self.assertEqual((preset.fillet_min, preset.fillet_max), (10, 60))
+                self.assertEqual((preset.fillet_min, preset.fillet_max), (10, 30))
+
+    def test_fresh_profiles_use_case_ih_and_copy_only_the_john_deere_width(self):
+        settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)
+        settings.remove(PROFILE_KEY)
+        settings.sync()
+
+        profiles = read_profiles()
+        self.assertEqual(profiles.active, CASE_IH)
+        self.assertEqual(set(profiles.machines), {CASE_IH, JOHN_DEERE, JOHN_DEERE_30})
+        self.assertEqual(profiles.machines[JOHN_DEERE_30], replace(profiles.machines[JOHN_DEERE], width=30))
+
+    def test_upgrade_adds_only_the_new_john_deere_preset_to_existing_presets(self):
+        settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)
+        settings.setValue(PROFILE_KEY, json.dumps({
+            "active": CASE_IH, "machines": {CASE_IH: {"width": 32}}, "machine_presets_added": True,
+        }))
+        settings.sync()
+
+        profiles = read_profiles()
+        self.assertEqual(set(profiles.machines), {CASE_IH, JOHN_DEERE_30})
+        self.assertEqual(profiles.settings.width, 32)
+        save_profiles(MachineProfiles(CASE_IH, {CASE_IH: profiles.settings}))
+        self.assertNotIn(JOHN_DEERE_30, read_profiles().machines)
+
+    def test_vertex_minimum_uses_the_shared_value_and_migrates_older_profiles(self):
+        settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)
+        machines = {
+            "Anterior": {"vertex_spacing": 1.5, "minimum_vertex_spacing": 1},
+            "Compartido": {"vertex_spacing": 1.5, "minimum_vertex_spacing": 1, "verification_minimum_spacing": 0.6},
+            "Sin mínimo": {"vertex_spacing": 1.5, "minimum_vertex_spacing": 1, "verification_minimum_spacing": 0},
+        }
+        settings.setValue(PROFILE_KEY, json.dumps({"active": "Compartido", "machines": machines}))
+        settings.sync()
+
+        profiles = read_profiles()
+        for name, minimum in (("Anterior", 1), ("Compartido", 0.6), ("Sin mínimo", 0)):
+            self.assertEqual(profiles.machines[name].minimum_vertex_spacing, minimum)
+        dialog = PreferencesDialog(profiles)
+        field = dialog.fields["minimum_vertex_spacing"]
+        self.assertTrue(dialog.tabs.widget(0).isAncestorOf(field))
+        self.assertEqual(field.value(), 0.6)
+        save_profiles(profiles)
+        self.assertEqual(read_profiles().settings.minimum_vertex_spacing, 0.6)
 
     def test_upgrade_adds_presets_without_replacing_existing_profiles(self):
         settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)

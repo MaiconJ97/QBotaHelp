@@ -1,7 +1,7 @@
 """Planar geometry in metres. Generated arcs are solved before sampling."""
 
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from math import (
     acos,
@@ -21,6 +21,7 @@ from math import (
 
 EPS = 1e-7
 DEFAULT_VERTEX_SPACING = 0.5
+ARC_TOLERANCE = 0.01
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +69,12 @@ class Segment:
 
 
 class Line:
+    """Directed polyline with cumulative stations in metres.
+
+    Consecutive points within EPS are collapsed. A line requires at least two
+    distinct points. Reversing it measures stations from the former endpoint.
+    """
+
     def __init__(self, points):
         vertices = []
         stations = []
@@ -102,6 +109,7 @@ class Line:
         return segment.point(station - segment.station)
 
     def slice(self, start, end):
+        """Return an ordered station interval, interpolating the two endpoints."""
         return join_points(
             (self.point(start),),
             (point for station, point in zip(self.stations, self.points) if start < station < end),
@@ -123,6 +131,7 @@ class Line:
         return self.segments[index].direction
 
     def locate(self, point):
+        """Return the nearest station and its perpendicular or endpoint distance."""
         best_distance = float("inf")
         best_station = 0.0
         for segment in self.segments:
@@ -136,6 +145,8 @@ class Line:
 
 @dataclass(frozen=True, slots=True)
 class Arc:
+    """Oriented circle interval. Direction is +1 counterclockwise or -1 clockwise."""
+
     center: Point
     radius: float
     start: Point
@@ -149,18 +160,102 @@ class Arc:
         return (self.direction * atan2(a.cross(b), a.dot(b))) % tau
 
     def points(self, spacing=DEFAULT_VERTEX_SPACING, *, minimum_spacing=0.0):
-        radial = self.start - self.center
-        initial = atan2(radial.y, radial.x)
+        """Sample the arc with its exact endpoints for the initial geometry search."""
         sweep = self.sweep
-        chord_angle = 2 * acos(max(-1.0, 1 - 0.01 / self.radius))
+        chord_angle = 2 * acos(max(-1.0, 1 - ARC_TOLERANCE / self.radius))
         steps = max(1, ceil(sweep / min(chord_angle, spacing / self.radius)))
         if minimum_spacing > EPS:
             minimum_angle = 2 * asin(min(1.0, minimum_spacing / (2 * self.radius)))
             limit = floor((sweep + EPS) / minimum_angle)
             # Keep the original contacts and represent large sweeps even if the spacing is infeasible.
             steps = max(1, ceil(sweep / (pi / 2)), min(steps, limit))
+        return self.sample(steps)
+
+    def sample(self, steps):
+        radial = self.start - self.center
+        initial = atan2(radial.y, radial.x)
+        sweep = self.sweep
         angles = (initial + self.direction * sweep * i / steps for i in range(1, steps))
         return (self.start, *(self.center + Point(cos(a), sin(a)) * self.radius for a in angles), self.end)
+
+    def steps_for_chord(self, maximum):
+        """Return the segment count needed for the chord limit and ARC_TOLERANCE."""
+        by_spacing = 2 * asin(min(1.0, (maximum + EPS) / (2 * self.radius)))
+        by_precision = 4 * asin(sqrt(min(0.5, ARC_TOLERANCE / (2 * self.radius))))
+        return max(1, ceil(self.sweep / min(by_spacing, by_precision)))
+
+
+@dataclass(frozen=True, slots=True)
+class VertexArc:
+    """An analytic arc with an optional spacing limit and source headland section."""
+
+    arc: Arc
+    maximum: float = 0.0
+    reference: tuple = ()
+
+    def reverse(self):
+        arc = self.arc
+        return replace(self, arc=replace(arc, start=arc.end, end=arc.start, direction=-arc.direction))
+
+
+def vertex_spans(points, arcs):
+    """Pair the sampled path with the solved arcs, leaving intervening polylines intact."""
+    cursor = 0
+    for spec in arcs:
+        arc = spec.arc
+        if (arc.end - arc.start).norm() <= EPS and arc.sweep <= pi:
+            continue
+        start = next(i for i in range(cursor, len(points)) if (points[i] - arc.start).norm() <= EPS)
+        end = next(i for i in range(start + 1, len(points)) if (points[i] - arc.end).norm() <= EPS)
+        if cursor < start:
+            yield points[cursor:start + 1], None
+        yield points[start:end + 1], spec
+        cursor = end
+    if cursor < len(points) - 1:
+        yield points[cursor:], None
+
+
+def straight_runs(points):
+    """Split at direction changes, keeping even short noncollinear segments."""
+    start = 0
+    axis = points[1] - points[0]
+    direction = axis * (1 / axis.norm())
+    for index, (first, second) in enumerate(pairwise(points), start=1):
+        offset = second - points[start]
+        if abs(offset.cross(direction)) > EPS or (second - first).dot(direction) <= 0:
+            yield points[start:index]
+            start = index - 1
+            axis = second - first
+            direction = axis * (1 / axis.norm())
+    yield points[start:]
+
+
+def adjust_vertices(points, spec, minimum, maximum):
+    """Resample one straight run or arc between fixed endpoints.
+
+    Args:
+        points: Ordered sample, including both endpoints.
+        spec: VertexArc for circular interpolation, or None for a straight run.
+        minimum: Desired minimum chord length in metres. Zero retains interior vertices.
+        maximum: Maximum chord length in metres.
+
+    Returns:
+        The adjusted points. The maximum and arc precision take priority when the
+        minimum is incompatible with the span.
+    """
+    lengths = tuple((end - start).norm() for start, end in pairwise(points))
+    parts = ()
+    if spec is not None:
+        arc = spec.arc
+        parts = tuple(replace(arc, start=start, end=end) for start, end in pairwise(points))
+    if (min(lengths) >= minimum - EPS and max(lengths) <= maximum + EPS
+            and all(part.steps_for_chord(maximum) == 1 for part in parts)):
+        return points
+    if spec is None:
+        return densify(points if minimum == 0 else (points[0], points[-1]), maximum + EPS)
+    if minimum == 0:
+        return join_points(*(part.sample(part.steps_for_chord(maximum)) for part in parts))
+    return arc.sample(arc.steps_for_chord(maximum))
 
 
 def join_points(*parts):
@@ -173,6 +268,7 @@ def join_points(*parts):
 
 
 def densify(points, spacing, *, minimum_spacing=0.0):
+    """Subdivide existing chords in place, keeping their original endpoints."""
     if not points:
         return ()
     result = [points[0]]
@@ -245,11 +341,11 @@ def _within_distance(path, reference, tolerance):
     return True
 
 
-def _grouped_corners(line, corners, radius, tolerance, spacing):
+def _grouped_corners(line, corners, radius, tolerance, spacing, arcs):
     if tolerance <= EPS:
         return None
     # An earlier tangency leaves at least as much room for the next arc.
-    solutions = [(0.0, None, ())] + [None] * len(corners)
+    solutions = [(0.0, None, (), None)] + [None] * len(corners)
     for first, (vertex, angle) in enumerate(corners):
         previous = solutions[first]
         if previous is None:
@@ -272,6 +368,7 @@ def _grouped_corners(line, corners, radius, tolerance, spacing):
             existing = solutions[last + 1]
             if start < previous[0] - EPS or (existing is not None and end >= existing[0] - EPS):
                 continue
+            reference = ()
             if first == last:
                 if radius * (1 - cos(turn / 2)) > tolerance + EPS:
                     continue
@@ -282,23 +379,39 @@ def _grouped_corners(line, corners, radius, tolerance, spacing):
                 sagitta = radius * (1 - cos(arc.sweep / (2 * (len(sample) - 1))))
                 limit = tolerance - sagitta
                 rounded = Line(sample)
-                original = Line(line.slice(start, end))
+                reference = line.slice(start, end)
+                original = Line(reference)
                 if not (_within_distance(rounded, original, limit) and _within_distance(original, rounded, limit)):
                     continue
-            solutions[last + 1] = (end, first, sample)
+            solutions[last + 1] = (end, first, sample, VertexArc(arc, reference=reference))
     if solutions[-1] is None:
         return None
     sections = [(line.points[-1],)]
+    selected = []
     index = len(corners)
     while index:
-        _, index, sample = solutions[index]
+        _, index, sample, spec = solutions[index]
         sections.append(sample)
+        selected.append(spec)
     sections.append((line.points[0],))
+    if arcs is not None:
+        arcs.extend(reversed(selected))
     return join_points(*reversed(sections))
 
 
-def smooth_headland(points, radius, tolerance, spacing=DEFAULT_VERTEX_SPACING):
-    """Round corners, grouping close vertices where separate arcs cannot fit."""
+def smooth_headland(points, radius, tolerance, spacing=DEFAULT_VERTEX_SPACING, *, arcs=None):
+    """Round corners, grouping close vertices where separate arcs cannot fit.
+
+    Args:
+        points: Ordered headland section, including the two maneuver tangencies.
+        radius: Minimum radius used to round corners, in metres.
+        tolerance: Allowed deviation from the headland, in metres.
+        spacing: Maximum spacing used for the initial arc samples.
+        arcs: Optional list populated with the solved arcs on success.
+
+    Returns:
+        The rounded section, or None when it cannot fit within the tolerance.
+    """
     if len(points) < 3:
         return points
     line = Line(points)
@@ -308,15 +421,30 @@ def smooth_headland(points, radius, tolerance, spacing=DEFAULT_VERTEX_SPACING):
         if abs(angle) > EPS:
             corners.append((index, angle))
     sections = [(line.points[0],)]
+    selected = []
     previous_end = 0.0
     for vertex, angle in corners:
         option = _corner_arc(line.segments[vertex - 1], line.segments[vertex], angle, radius)
         if option is None or radius * (1 - cos(angle / 2)) > tolerance + EPS:
-            return _grouped_corners(line, corners, radius, tolerance, spacing)
+            return _grouped_corners(line, corners, radius, tolerance, spacing, arcs)
         start, end, arc = option
         if start < previous_end - EPS:
-            return _grouped_corners(line, corners, radius, tolerance, spacing)
+            return _grouped_corners(line, corners, radius, tolerance, spacing, arcs)
         sections.append(arc.points(spacing))
+        selected.append(VertexArc(arc))
         previous_end = end
     sections.append((line.points[-1],))
+    if arcs is not None:
+        arcs.extend(selected)
     return join_points(*sections)
+
+
+def within_rounded_headland(points, spec, tolerance):
+    """Recheck the clearance reserved for the chords of a grouped headland arc."""
+    arc = spec.arc
+    longest = max((end - start).norm() for start, end in pairwise(points))
+    half_angle = asin(min(1.0, longest / (2 * arc.radius)))
+    sagitta = 2 * arc.radius * sin(half_angle / 2) ** 2
+    rounded, original = Line(points), Line(spec.reference)
+    limit = tolerance - sagitta
+    return _within_distance(rounded, original, limit) and _within_distance(original, rounded, limit)

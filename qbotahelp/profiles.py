@@ -13,16 +13,32 @@ PROFILE_KEY = "iturn/machines"
 LEGACY_BANDS_KEY = "iturn/botafillet/bands"
 DEFAULT_MACHINE = "Máquina 1"
 DEFAULT_SETTINGS = Settings("Simple", 0, 1, fillet_min=30, fillet_max=30)
+JOHN_DEERE = "PV John Deere 36,576M"
+JOHN_DEERE_30 = "PV John Deere 30M"
+CASE_IH = "PV CaseIH 30M"
 SPRAYER_SETTINGS = Settings(
-    "Simple", 10, DEFAULT_SETTINGS.tolerance, fixed=10, fillet_min=10, fillet_max=60,
+    "Simple", 10, DEFAULT_SETTINGS.tolerance, fixed=10, fillet_min=10, fillet_max=30,
     vertex_spacing=1.5, guide_clearance=0.150,
 )
+
+
+def _sprayer_bands(spacings):
+    return tuple(replace(band, vertex_spacing=spacing)
+                 for band, spacing in zip(SPRAYER_SETTINGS.fillet_bands, spacings, strict=True))
+
+
+JOHN_DEERE_SETTINGS = replace(
+    SPRAYER_SETTINGS, width=36.567, minimum_vertex_spacing=0.5, bota_turn_vertex_spacing=0.7,
+    fillet_bands=_sprayer_bands((0.7, 1.0, 1.2, 1.5)),
+)
 MACHINE_PRESETS = {
-    "PV John Deere 36,576M": replace(SPRAYER_SETTINGS, width=36.567, minimum_vertex_spacing=0.7),
-    "PV CaseIH 30M": replace(SPRAYER_SETTINGS, width=30.0, minimum_vertex_spacing=1.0),
+    JOHN_DEERE: JOHN_DEERE_SETTINGS,
+    JOHN_DEERE_30: replace(JOHN_DEERE_SETTINGS, width=30.0),
+    CASE_IH: replace(SPRAYER_SETTINGS, width=30.0, minimum_vertex_spacing=0.8, bota_turn_vertex_spacing=1.1,
+                     fillet_bands=_sprayer_bands((1.1, 1.1, 1.5, 1.5))),
 }
 ROUTE_KEYS = {"mode", "loop_cut", "loop_openings", "loop_on_headland", "loop_openings_from_passes",
-              "loop_openings_by_headland"}
+              "loop_openings_by_headland", "verify_vertices"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +52,7 @@ class MachineProfiles:
 
 
 def _read_machine(data):
+    """Normalize saved machine settings and prefer the shared minimum when present."""
     defaults = asdict(DEFAULT_SETTINGS)
     radius = data.get("concordance_radius")
     if type(radius) in (int, float) and 0 < radius <= 100000:
@@ -46,6 +63,11 @@ def _read_machine(data):
         minimum = 0.001 if key == "vertex_spacing" else 0
         if type(value) in (int, float) and minimum <= value <= 100000:
             values[key] = value
+    # Profiles with two minimums already have an explicit shared value.
+    shared_minimum = data.get("verification_minimum_spacing")
+    maximum = values.get("vertex_spacing", DEFAULT_SETTINGS.vertex_spacing)
+    if type(shared_minimum) in (int, float) and 0 <= shared_minimum <= maximum:
+        values["minimum_vertex_spacing"] = shared_minimum
     try:
         bands = validate_fillet_bands(FilletBand(**row) for row in data["fillet_bands"])
     except (KeyError, TypeError, ValueError):
@@ -53,12 +75,13 @@ def _read_machine(data):
     return replace(DEFAULT_SETTINGS, fillet_bands=bands, **values)
 
 
-def _with_machine_presets(machines):
+def _with_machine_presets(machines, presets=MACHINE_PRESETS):
     names = {name.casefold() for name in machines}
-    return {**machines, **{name: preset for name, preset in MACHINE_PRESETS.items() if name.casefold() not in names}}
+    return {**machines, **{name: preset for name, preset in presets.items() if name.casefold() not in names}}
 
 
 def read_profiles():
+    """Load saved profiles, adding newly shipped presets without replacing existing entries."""
     settings = QgsSettings()
     try:
         data = json.loads(settings.value(PROFILE_KEY, "", type=str))
@@ -73,6 +96,8 @@ def read_profiles():
                 active = next(iter(machines))
             if not data.get("machine_presets_added"):
                 machines = _with_machine_presets(machines)
+            elif not data.get("john_deere_30_preset_added"):
+                machines = _with_machine_presets(machines, {JOHN_DEERE_30: MACHINE_PRESETS[JOHN_DEERE_30]})
             return MachineProfiles(active, machines)
     except (AttributeError, KeyError, TypeError, ValueError):
         pass
@@ -80,12 +105,13 @@ def read_profiles():
         rows = json.loads(settings.value(LEGACY_BANDS_KEY, "", type=str))
         bands = validate_fillet_bands(FilletBand(*row) for row in rows)
     except (TypeError, ValueError):
-        bands = DEFAULT_SETTINGS.fillet_bands
+        return MachineProfiles(CASE_IH, MACHINE_PRESETS.copy())
     default = replace(DEFAULT_SETTINGS, fillet_bands=bands)
     return MachineProfiles(DEFAULT_MACHINE, _with_machine_presets({DEFAULT_MACHINE: default}))
 
 
 def save_profiles(profiles):
+    """Store machine settings and record which preset additions have been applied."""
     machines = {}
     for name, settings in profiles.machines.items():
         values = asdict(settings)
@@ -94,4 +120,5 @@ def save_profiles(profiles):
         machines[name] = values
     QgsSettings().setValue(PROFILE_KEY, json.dumps({
         "active": profiles.active, "machines": machines, "machine_presets_added": True,
+        "john_deere_30_preset_added": True,
     }))

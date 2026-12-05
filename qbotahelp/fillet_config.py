@@ -20,9 +20,11 @@ class FilletBandsEditor(QWidget):
     def __init__(self, bands, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels([tr("Desde (°)"), tr("Hasta (°)"), tr("Radio (m)")])
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels([tr("Desde (°)"), tr("Hasta (°)"), tr("Radio (m)"),
+                                              tr("Distancia máx. entre vértices (m)")])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         layout.addWidget(self.table)
@@ -49,12 +51,16 @@ class FilletBandsEditor(QWidget):
         row = self.table.rowCount()
         self.table.insertRow(row)
         for column, (value, minimum, maximum) in enumerate(
-            ((band.lower, 0, 180), (band.upper, 0, 180), (band.radius, 0.001, 100000)),
+            ((band.lower, 0, 180), (band.upper, 0, 180), (band.radius, 0.001, 100000),
+             (band.vertex_spacing, 0, 100000)),
         ):
             field = QDoubleSpinBox()
             field.setDecimals(3)
             field.setRange(minimum, maximum)
             field.setSingleStep(0.5)
+            if column == 3:
+                field.setSingleStep(0.1)
+                field.setSpecialValueText(tr("Usar máximo compartido"))
             field.setValue(value)
             self.table.setCellWidget(row, column, field)
 
@@ -78,7 +84,7 @@ class FilletBandsEditor(QWidget):
     def bands(self):
         bands = []
         for row in range(self.table.rowCount()):
-            fields = [self.table.cellWidget(row, column) for column in range(3)]
+            fields = [self.table.cellWidget(row, column) for column in range(self.table.columnCount())]
             for field in fields:
                 field.interpretText()
             values = [field.value() for field in fields]

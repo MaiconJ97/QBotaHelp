@@ -18,12 +18,13 @@ Use **Conexão manual** para ligar uma única passada à cabeceira com BOTAFILLE
 
 ### Perfis de máquina incluídos
 
-| Perfil | Largura de trabalho | Distância mínima entre vértices do BOTA3 |
+| Perfil | Largura de trabalho | Distância mínima compartilhada entre vértices |
 | --- | --- | --- |
-| PV John Deere 36,576M | 36,567 m | 0,7 m |
-| PV CaseIH 30M | 30 m | 1 m |
+| PV John Deere 36,576M | 36,567 m | 0,5 m |
+| PV John Deere 30M | 30 m | 0,5 m |
+| PV CaseIH 30M | 30 m | 0,8 m |
 
-Nos dois perfis, o raio mínimo de giro é de 10 m. O BOTA3 usa uma margem de segurança de 0,150 m na linha guia e raios de concordância de 10 a 60 m. O arco principal tem raio de 10 m na entrada da cabeceira e de 10 a 18 m na saída. A distância máxima entre vértices é de 1,5 m. No BOTA3, a distância mínima vale quando há espaço entre as tangências.
+Os três perfis têm raio mínimo de giro de 10 m. O BOTA3 usa um arco principal de 10 m, margem de 0,150 m na linha guia e raios de concordância de 10 a 30 m. A distância máxima compartilhada entre vértices é de 1,5 m. Os dois perfis John Deere diferem apenas na largura de trabalho.
 
 ## Instalação
 

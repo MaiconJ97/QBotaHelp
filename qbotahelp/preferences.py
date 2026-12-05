@@ -72,20 +72,22 @@ class PreferencesDialog(QDialog):
         spacing = self._field(shared, "Distancia máx. entre vértices (m)", "vertex_spacing")
         spacing.setMinimum(0.001)
         spacing.setSingleStep(0.1)
+        minimum_spacing = self._field(shared, "Distancia mín. entre vértices (m)", "minimum_vertex_spacing")
+        minimum_spacing.setSingleStep(0.1)
+        minimum_spacing.setToolTip(tr("Se usa en BOTA3 y al verificar toda la maniobra. Con cero, se aplica solo el máximo."))
         self._field(shared, "Tolerancia de conexión (m)", "tolerance")
 
         bota = self._form("BOTA3")
         self._field(bota, "Radio de giro de la máquina (m)", "fixed", required=True)
+        self._arc_spacing(bota, "Distancia máx. en el arco de giro (m)", "bota_turn_vertex_spacing")
         self._field(bota, "Concordancia mínima (m)", "fillet_min")
         self._field(bota, "Concordancia máxima (m)", "fillet_max")
+        self._arc_spacing(bota, "Distancia máx. en la concordancia (m)", "bota_fillet_vertex_spacing")
         self._field(bota, "Seguridad de la línea guía (m)", "guide_clearance").setSingleStep(0.01)
         clearance_max = self._field(bota, "Seguridad máxima de la línea guía (m)", "guide_clearance_max")
         clearance_max.setSingleStep(0.01)
         clearance_max.setSpecialValueText(tr("Sin rango"))
         clearance_max.setToolTip(tr("BOTA3 prueba márgenes mayores si queda un giro pendiente o un hueco de cobertura."))
-        minimum_spacing = self._field(bota, "Distancia mín. entre vértices (m)", "minimum_vertex_spacing")
-        minimum_spacing.setSingleStep(0.1)
-        minimum_spacing.setToolTip(tr("Se aplica al arco, la recta y la concordancia de BOTA3 cuando cabe entre tangencias."))
         self.fields["minimum"].valueChanged.connect(self._minimum_changed)
 
         self.fillet_bands = FilletBandsEditor(profiles.settings.fillet_bands)
@@ -117,6 +119,11 @@ class PreferencesDialog(QDialog):
         self.fields[key] = field
         return field
 
+    def _arc_spacing(self, form, label, key):
+        field = self._field(form, label, key)
+        field.setSingleStep(0.1)
+        field.setSpecialValueText(tr("Usar máximo compartido"))
+
     def _minimum_changed(self, minimum):
         for name in ("fixed", "fillet_min", "fillet_max"):
             field = self.fields[name]
@@ -134,8 +141,8 @@ class PreferencesDialog(QDialog):
             field.interpretText()
         values = {name: field.value() for name, field in self.fields.items()}
         if values["minimum_vertex_spacing"] > values["vertex_spacing"]:
-            self.tabs.setCurrentIndex(1)
-            self._show_error(tr("La distancia mínima entre vértices de BOTA3 debe ser igual o menor que la máxima."))
+            self.tabs.setCurrentIndex(0)
+            self._show_error(tr("La distancia mínima entre vértices debe estar entre cero y la máxima."))
             return False
         if 0 < values["guide_clearance_max"] < values["guide_clearance"]:
             self.tabs.setCurrentIndex(1)

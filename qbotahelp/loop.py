@@ -9,6 +9,8 @@ from .geometry import EPS, Arc, join_points
 
 @dataclass(frozen=True, slots=True)
 class Loop:
+    """Solved loop with analytic arcs and opening measurements in metres."""
+
     arcs: tuple[Arc, ...]
     radius: float
     left: float
@@ -361,13 +363,17 @@ def compact_axis_loops(origin, destination, profile, original, openings, min_cut
     yield from sorted(shorter, key=lambda item: (item[0].length, item[2], item[1]))
 
 
-def points_with_crown_contact(curve, spacing, contact):
-    arcs = [arc.points(spacing) for arc in curve.arcs]
+def crown_arcs(curve, contact):
     crown = curve.arcs[1]
-    if min((contact - crown.start).norm(), (contact - crown.end).norm()) > EPS:
-        arcs[1] = join_points(replace(crown, end=contact).points(spacing),
-                              replace(crown, start=contact).points(spacing))
-    return join_points(*arcs), arcs[1]
+    if contact is not None and min((contact - crown.start).norm(), (contact - crown.end).norm()) > EPS:
+        return replace(crown, end=contact), replace(crown, start=contact)
+    return (crown,)
+
+
+def points_with_crown_contact(curve, spacing, contact):
+    """Sample the loop and its crown with the headland contact as an exact vertex."""
+    crown = join_points(*(arc.points(spacing) for arc in crown_arcs(curve, contact)))
+    return join_points(curve.arcs[0].points(spacing), crown, *(arc.points(spacing) for arc in curve.arcs[2:])), crown
 
 
 def find_loop(start, heading, end, arrival, radius, spacing, openings, allowed, check,

@@ -22,6 +22,7 @@ from qgis.PyQt.QtWidgets import (
     QAbstractButton,
     QAbstractSpinBox,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -126,6 +127,8 @@ class Picker(QgsMapToolIdentify):
 
 
 class Panel(QDockWidget):
+    """Manage visit selection and dispatch snapshots of the route to QGIS tasks."""
+
     def __init__(self, iface, on_language_changed=None):
         super().__init__("QBotaHelp", iface.mainWindow())
         self.setObjectName("QBotaHelp")
@@ -304,11 +307,15 @@ class Panel(QDockWidget):
         self._row(self.area_form, "Recorte de cobertura", self.coverage_row)
         layout.addWidget(area)
 
+        self.verify_vertices = QCheckBox()
+        self._text(self.verify_vertices.setText, "Verificar y ajustar vértices")
+        self._text(self.verify_vertices.setToolTip, "Revisa la distancia entre vértices de cada maniobra generada.")
         self.generate_button = self._button("Generar recorrido", self.run)
         self.cancel_button = self._button("Cancelar", self.cancel)
         self.cancel_button.hide()
         self.progress = QProgressBar()
         self.progress.hide()
+        dock.addWidget(self.verify_vertices)
         dock.addWidget(self.generate_button)
         dock.addWidget(self.progress)
         dock.addWidget(self.cancel_button)
@@ -982,7 +989,8 @@ class Panel(QDockWidget):
             openings = (self.loop_entry.value(), self.loop_exit.value()) if opening != "auto" else None
             settings = replace(self.settings, mode=mode, loop_cut=self.loop_cut.value(), loop_openings=openings,
                                loop_on_headland=self.loop_position.currentData(),
-                               loop_openings_from_passes=opening == "passes", loop_openings_by_headland=True)
+                               loop_openings_from_passes=opening == "passes", loop_openings_by_headland=True,
+                               verify_vertices=self.verify_vertices.isChecked())
             overrides = {} if mode == "Lazo" else self._overrides()
             forced_bota = any(turn.forces_bota for turn in overrides.values())
             try:
@@ -1027,6 +1035,10 @@ class Panel(QDockWidget):
         turns_text = tr("maniobra" if solved == 1 else "maniobras")
         pending_text = tr("salto pendiente" if pending == 1 else "saltos pendientes")
         message = f"{len(result.passes)} {passages_text} · {solved} {turns_text} · {pending} {pending_text}."
+        vertex_warnings = sum(bool(turn and turn.vertex_reasons) for turn in result.maneuvers)
+        if vertex_warnings:
+            message += " " + tr("Maniobras con excepciones de vértices ({count}). Consulta la capa Maniobras.",
+                                count=vertex_warnings)
         if result.percent is not None:
             if result.remaining_area > 0:
                 percent = f"{result.percent:.4f} %"
@@ -1071,6 +1083,8 @@ class Panel(QDockWidget):
 
 
 class QBotaHelpPlugin:
+    """Register QGIS actions and create the dock when the user opens it."""
+
     def __init__(self, iface):
         self.iface = iface
         self.action = None

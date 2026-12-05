@@ -18,12 +18,13 @@ Mark the field passes and headlands on the map. QBotaHelp draws an editable rout
 
 ### Included machine profiles
 
-| Profile | Working width | Minimum BOTA3 vertex spacing |
+| Profile | Working width | Shared minimum vertex spacing |
 | --- | --- | --- |
-| PV John Deere 36,576M | 36.567 m | 0.7 m |
-| PV CaseIH 30M | 30 m | 1 m |
+| PV John Deere 36,576M | 36.567 m | 0.5 m |
+| PV John Deere 30M | 30 m | 0.5 m |
+| PV CaseIH 30M | 30 m | 0.8 m |
 
-Both profiles have a minimum turning radius of 10 m. BOTA3 uses 0.150 m of clearance along the guide line and fillet radii from 10 to 60 m. Its main arc has a radius of 10 m entering the headland and 10 to 18 m leaving it. The maximum distance between vertices is 1.5 m. BOTA3 applies the minimum spacing where there's enough room between tangency points.
+All three profiles have a minimum turning radius of 10 m. BOTA3 uses a 10 m main arc, 0.150 m of guide line clearance, and fillet radii from 10 to 30 m. The shared maximum vertex spacing is 1.5 m. Working width is the only difference between the two John Deere profiles.
 
 ## Installation
 

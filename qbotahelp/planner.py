@@ -11,9 +11,14 @@ from .geometry import (
     EPS,
     Line,
     Point,
+    VertexArc,
+    adjust_vertices,
     densify,
     join_points,
     smooth_headland,
+    straight_runs,
+    vertex_spans,
+    within_rounded_headland,
 )
 from .headlands import Headlands
 from .loop import (
@@ -22,6 +27,7 @@ from .loop import (
     circle_first_loops,
     compact_axis_loops,
     compact_headland_loop,
+    crown_arcs,
     find_loop,
     opening_error,
     points_with_crown_contact,
@@ -33,7 +39,7 @@ from .turns import (
     FilletBand,
     as_geometry,
     bota_connections,
-    botafillet_radius,
+    botafillet_band,
     junction_angle,
     simple_connections,
     validate_fillet_bands,
@@ -49,6 +55,13 @@ class Cancelled(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Settings:
+    """Machine geometry and options for one generation run.
+
+    Linear settings are in metres. A zero arc spacing inherits
+    ``vertex_spacing``. ``minimum_vertex_spacing`` also applies to BOTA3
+    generation when whole-maneuver verification is disabled.
+    """
+
     mode: str
     minimum: float
     tolerance: float
@@ -66,8 +79,12 @@ class Settings:
     minimum_vertex_spacing: float = 0.0
     loop_openings_by_headland: bool = False
     guide_clearance_max: float = 0.0
+    bota_turn_vertex_spacing: float = 0.0
+    bota_fillet_vertex_spacing: float = 0.0
+    verify_vertices: bool = False
 
     def validate(self, forced_bota=False):
+        """Raise ValueError for invalid settings, including forced BOTA3 in Simple mode."""
         values = (self.minimum, self.tolerance, self.width, self.fixed,
                   self.fillet_min, self.fillet_upper)
         if not all(isfinite(value) for value in values) or self.minimum <= 0 or self.tolerance < 0:
@@ -77,7 +94,10 @@ class Settings:
         if not isfinite(self.vertex_spacing) or self.vertex_spacing <= 0:
             raise ValueError("La distancia máxima entre vértices debe ser positiva.")
         if not 0 <= self.minimum_vertex_spacing <= self.vertex_spacing:
-            raise ValueError("La distancia mínima entre vértices de BOTA3 debe estar entre cero y la máxima.")
+            raise ValueError("La distancia mínima entre vértices debe estar entre cero y la máxima.")
+        if not all(isfinite(value) and value >= 0 for value in
+                   (self.bota_turn_vertex_spacing, self.bota_fillet_vertex_spacing)):
+            raise ValueError("Las distancias máximas de los arcos deben ser positivas o usar el máximo compartido.")
         if not isfinite(self.guide_clearance) or self.guide_clearance < 0:
             raise ValueError("La seguridad de la línea guía debe ser mayor o igual a cero.")
         if (not isfinite(self.guide_clearance_max) or self.guide_clearance_max < 0
@@ -118,6 +138,8 @@ class Settings:
 
 @dataclass(frozen=True, slots=True)
 class SourceRange:
+    """Stations on an original layer/feature/part used to recover an existing turn."""
+
     key: tuple[str, int, int]
     line: Line
     start: float
@@ -126,6 +148,8 @@ class SourceRange:
 
 @dataclass(frozen=True, slots=True)
 class Passage:
+    """One visit to a work line. A ``None`` direction leaves orientation to the planner."""
+
     identifier: str
     line: Line
     reverse: bool | None = None
@@ -134,6 +158,8 @@ class Passage:
 
 @dataclass(frozen=True, slots=True)
 class JunctionOverride:
+    """Method and optional radii for one end of a transition."""
+
     kind: str = "auto"
     radius: float | None = None
     turn_radius: float | None = None
@@ -170,6 +196,13 @@ DEFAULT_TURN_OVERRIDE = TurnOverride()
 
 @dataclass(frozen=True, slots=True)
 class Maneuver:
+    """Selected turn, with trims measured from the ends of the oriented passes.
+
+    ``vertex_arcs`` are ordered along travel and keep the solved circular geometry
+    available after sampling. ``vertex_exceptions`` is ``None`` before verification.
+    After verification it counts out-of-range consecutive separations.
+    """
+
     points: tuple
     from_trim: float
     to_trim: float
@@ -193,6 +226,10 @@ class Maneuver:
     loop_openings_by_headland: bool = False
     departure_clearance: float | None = None
     arrival_clearance: float | None = None
+    vertex_arcs: tuple[VertexArc, ...] = ()
+    loop_headland: tuple = ()
+    vertex_exceptions: int | None = None
+    vertex_reasons: tuple[str, ...] = ()
 
     @property
     def bota_count(self):
@@ -229,6 +266,13 @@ class TurnCoverage:
 
 @dataclass(slots=True)
 class Result:
+    """Route geometry indexed by visit and turn diagnostics indexed by transition.
+
+    A turn at index ``i`` connects visits ``i`` and ``i + 1``. A missing turn has
+    a reason code at the same index. ``remaining`` and ``target_area`` describe
+    the evaluated coverage regions and are absent when there is nothing to measure.
+    """
+
     passes: tuple
     orientations: tuple
     geometries: tuple
@@ -298,9 +342,12 @@ def _local_options(generator, reference, maximum):
 
 
 def _fillet_options(headland, station, guide, angle, settings, override):
-    radius = override or botafillet_radius(angle, settings.minimum, settings.fillet_bands)
+    band = botafillet_band(angle, settings.fillet_bands) if override is None else None
+    radius = override or (max(settings.minimum, band.radius) if band else settings.minimum)
+    maximum = band.vertex_spacing if band and band.radius >= settings.minimum else 0.0
     options = _local_options(
-        simple_connections(headland, station, guide, radius, settings.tolerance, settings.vertex_spacing), station, 8,
+        simple_connections(headland, station, guide, radius, settings.tolerance, settings.vertex_spacing,
+                           vertex_limit=maximum), station, 8,
     )
     if override is None and radius > settings.minimum and not options:
         options.extend(_local_options(
@@ -325,7 +372,9 @@ def _junction_options(headland, station, guide, angle, settings, override,
                 options.extend(_local_options(
                     bota_connections(headland, station, guide, radius, concordance, settings.width,
                                      settings.vertex_spacing, anchor_shift=shift, guide_clearance=clearance,
-                                     minimum_spacing=settings.minimum_vertex_spacing),
+                                     minimum_spacing=settings.minimum_vertex_spacing,
+                                     turn_spacing=settings.bota_turn_vertex_spacing,
+                                     fillet_spacing=settings.bota_fillet_vertex_spacing),
                     station, maximum,
                 ))
     return options
@@ -410,7 +459,26 @@ def _manual_arms(headland, head_pick, guide, guide_pick, tolerance):
 
 def manual_connection(headland, head_pick, guide, guide_pick, settings, override, toward_headland,
                       target=None, boundary=None):
-    """Join the two arms selected with map clicks and retain their travel direction."""
+    """Join the headland and passage arms selected with map clicks.
+
+    Args:
+        headland: Selected headland line in the working CRS.
+        head_pick: Point selecting the headland arm to retain.
+        guide: Selected work line in the working CRS.
+        guide_pick: Point selecting the work-line arm to retain.
+        settings: Machine parameters and route mode.
+        override: Requested method and radii for this junction.
+        toward_headland: Whether the output travels from passage to headland.
+        target: Optional polygon limiting the coverage area to evaluate.
+        boundary: Optional polygon restricting the junction geometry.
+
+    Returns:
+        Output points in travel order, the solved connection, the interior angle
+        in degrees, and missing coverage in square metres if evaluated.
+
+    Raises:
+        ValueError: If settings are invalid or no junction fits the selected arms.
+    """
     settings.validate(override.kind == "bota3")
     override.validate(settings.minimum)
     headland, station, guide = _manual_arms(headland, head_pick, guide, guide_pick, settings.tolerance)
@@ -445,7 +513,9 @@ def manual_connection(headland, head_pick, guide, guide_pick, settings, override
                     yield from _local_options(
                         bota_connections(headland, station, guide, radius, fillet, settings.width,
                                          settings.vertex_spacing, guide_clearance=clearance,
-                                         minimum_spacing=settings.minimum_vertex_spacing), station, 8,
+                                         minimum_spacing=settings.minimum_vertex_spacing,
+                                         turn_spacing=settings.bota_turn_vertex_spacing,
+                                         fillet_spacing=settings.bota_fillet_vertex_spacing), station, 8,
                     )
 
             covered = None
@@ -531,7 +601,7 @@ def _loop_at_endpoints(origin, destination, headland, settings, boundary, check)
                       settings.minimum, settings.vertex_spacing, settings.loop_openings, allowed, check,
                       from_passes=settings.loop_openings_from_passes, by_headland=settings.loop_openings_by_headland)
     if found is not None:
-        return (*found, cut, cut), ""
+        return (*found, cut, cut, None), ""
     return None, "fuera_del_limite" if rejected_boundary else "lazo_inviable"
 
 
@@ -570,7 +640,7 @@ def _supported_loop_placement(origin, destination, profile, placed, settings, bo
     arms = (as_geometry(origin.slice(0, station)), as_geometry(destination.slice(to_trim, destination.length)))
     if _loop_rejection(as_geometry(points), arms, (entry, exit_), boundary):
         return None
-    return curve, points, from_trim, to_trim
+    return curve, points, from_trim, to_trim, contact
 
 
 def _loop_supported_by_headland(origin, destination, headland, settings, boundary, check):
@@ -599,8 +669,8 @@ def _loop_supported_by_headland(origin, destination, headland, settings, boundar
     if existing is None:
         return (circle, "") if circle is not None else (None, "fuera_del_limite" if rejected_boundary else reason)
     if circle is not None:
-        curve, _, depart, arrive = circle
-        older, _, old_depart, old_arrive = existing
+        curve, _, depart, arrive, _ = circle
+        older, _, old_depart, old_arrive, _ = existing
         if (curve.length < older.length - EPS and depart <= old_depart + EPS and arrive <= old_arrive + EPS
                 and opening_error(curve, openings, from_passes=from_passes, by_headland=by_headland)
                 <= opening_error(older, openings, from_passes=from_passes, by_headland=by_headland) + 0.000001):
@@ -686,7 +756,7 @@ def _loop_from_symmetric_seed(origin, destination, headland, settings, boundary,
                     connected = _supported_loop_placement(origin, destination, profile, candidate, settings, boundary)
                     if connected is not None:
                         return connected, ""
-            return (curve, points, effective, effective), ""
+            return (curve, points, effective, effective, None), ""
         if next_cut is None:
             break
         cut = next_cut
@@ -711,7 +781,7 @@ def _loop_candidates(headlands, origin, destination, settings, boundary, check):
         if found is None:
             failures.append(reason)
         else:
-            curve, points, from_trim, to_trim = found
+            curve, points, from_trim, to_trim, contact = found
             reverse = headland.reverse()
             turn = Maneuver(
                 points, from_trim, to_trim, curve.length, match.identifiers, None, None,
@@ -720,6 +790,8 @@ def _loop_candidates(headlands, origin, destination, settings, boundary, check):
                 loop_on_headland=settings.loop_on_headland,
                 loop_openings_from_passes=settings.loop_openings_from_passes,
                 loop_openings_by_headland=settings.loop_openings_by_headland,
+                vertex_arcs=tuple(VertexArc(arc) for arc in (*curve.arcs[:1], *crown_arcs(curve, contact), *curve.arcs[2:])),
+                loop_headland=section,
             )
             error = sum((a - b) ** 2 for a, b in zip(turn.actual_loop_openings, settings.loop_openings or ()))
             options.append(((error, curve.length), turn))
@@ -769,10 +841,13 @@ def _candidates(headlands, origin, destination, settings, boundary, check, sourc
                 continue
             key = (id(match.line), start, end)
             if key not in smoothed:
-                smoothed[key] = smooth_headland(
+                headland_arcs = []
+                middle = smooth_headland(
                     match.line.slice(start, end), settings.minimum, settings.tolerance, settings.vertex_spacing,
+                    arcs=headland_arcs if settings.verify_vertices else None,
                 )
-            middle = smoothed[key]
+                smoothed[key] = middle, tuple(headland_arcs)
+            middle, headland_arcs = smoothed[key]
             if middle is None:
                 rejected_headland = True
                 continue
@@ -793,7 +868,9 @@ def _candidates(headlands, origin, destination, settings, boundary, check, sourc
                                        arrival_straight=last.straight if last.bota_radius is not None else None,
                                        headland_shift=shift,
                                        departure_clearance=first.guide_clearance,
-                                       arrival_clearance=last.guide_clearance))
+                                       arrival_clearance=last.guide_clearance,
+                                       vertex_arcs=(*(arc.reverse() for arc in reversed(first.vertex_arcs)),
+                                                    *headland_arcs, *last.vertex_arcs)))
 
     # Retain shorter straights that may leave more room on a shared passage.
     groups = {}
@@ -1115,8 +1192,140 @@ def _evaluate_turns(choices, regions, lines, settings, check):
     return tuple(coverage), gaps, total.area()
 
 
+def _publishable_vertices(choice, settings):
+    spacing = settings.vertex_spacing
+    minimum = settings.minimum_vertex_spacing if choice.bota_count else 0.0
+    if any(arc.maximum for arc in choice.vertex_arcs):
+        return join_points(*(points if arc and arc.maximum else densify(points, spacing, minimum_spacing=minimum)
+                             for points, arc in vertex_spans(choice.points, choice.vertex_arcs)))
+    return densify(choice.points, spacing, minimum_spacing=minimum)
+
+
+def _vertex_maximum(settings, arc):
+    shared = settings.vertex_spacing
+    return min(shared, arc.maximum) if arc and arc.maximum else shared
+
+
+def _vertex_diagnostics(points, arcs, settings, rejected):
+    short = long = 0
+    for section, arc in vertex_spans(points, arcs):
+        maximum = _vertex_maximum(settings, arc)
+        for start, end in pairwise(section):
+            length = (end - start).norm()
+            short += length < settings.minimum_vertex_spacing - EPS
+            long += length > maximum + EPS
+    explanations = []
+    if short:
+        explanations.append("Separación menor que la mínima")
+    if long:
+        explanations.append("Separación mayor que la máxima")
+    if rejected:
+        explanations.append(rejected)
+    return short + long, tuple(explanations)
+
+
+def _vertex_rejection(choice, revised, lines, settings, boundary):
+    path = as_geometry(revised.points)
+    if boundary is not None and not _within(path, boundary):
+        return "El ajuste sale del límite de circulación"
+    origin, destination = lines
+    station = origin.length - choice.from_trim
+    arms = (as_geometry(origin.slice(0, station)), as_geometry(destination.slice(choice.to_trim, destination.length)))
+    anchors = choice.points[0], choice.points[-1]
+    if (_loop_rejection(path, arms, anchors, None)
+            and (choice.loop or not _loop_rejection(as_geometry(choice.points), arms, anchors, None))):
+        return "El ajuste introduce un cruce en la maniobra"
+    if choice.loop and choice.loop_on_headland:
+        profile = HeadlandProfile(choice.loop_headland, anchors[0], origin.heading(station, True))
+        direction = choice.loop.arcs[1].direction
+        crown = join_points(*(points for points, arc in vertex_spans(revised.points, choice.vertex_arcs)
+                              if arc and arc.arc.direction == direction))
+        overrun, support = profile.overrun(revised.points), profile.overrun(crown)
+        if overrun is None or support is None or overrun > EPS or support < -settings.tolerance - EPS:
+            return "El ajuste pierde el apoyo en la cabecera"
+    elif choice.loop and path.distance(as_geometry(choice.loop_headland)) > settings.tolerance + EPS:
+        return "El ajuste pierde el apoyo en la cabecera"
+    return ""
+
+
+def _keeps_vertex_coverage(index, revised, lines, choices, regions, settings):
+    before = choices[index - 1] if index else None
+    after = choices[index + 1] if index + 1 < len(choices) else None
+    region = regions[index][1]
+    if not region.isEmpty():
+        gap = _turn_gap(lines, index, revised, before, after, region, settings.width)
+        if gap.area() > AREA_TOLERANCE:
+            original = _turn_gap(lines, index, choices[index], before, after, region, settings.width)
+            extra = gap.difference(original)
+            if extra.lastError():
+                raise ValueError(extra.lastError())
+            if extra.area() > AREA_TOLERANCE:
+                return False
+    return _keeps_neighbor_coverage(index, revised, lines, choices, regions, settings.width)
+
+
+def _finalize_vertices(choices, lines, settings, regions, boundary, check):
+    """Prepare the published geometry, with a valid fallback for each selected turn."""
+    published = [replace(choice, points=_publishable_vertices(choice, settings)) if choice else None
+                 for choice in choices]
+    if not settings.verify_vertices:
+        return tuple(published)
+    minimum = settings.minimum_vertex_spacing
+    for index, choice in enumerate(choices):
+        check()
+        if choice is None:
+            continue
+        rejected = ""
+        adjusted = []
+        for points, arc in vertex_spans(choice.points, choice.vertex_arcs):
+            check()
+            maximum = _vertex_maximum(settings, arc)
+            if arc:
+                section = adjust_vertices(points, arc, minimum, maximum)
+                if arc.reference and section != points and not within_rounded_headland(section, arc, settings.tolerance):
+                    rejected = "El ajuste supera la tolerancia de la cabecera"
+                    break
+                adjusted.append(section)
+            else:
+                adjusted.extend(adjust_vertices(run, None, minimum, maximum) for run in straight_runs(points))
+        if not rejected:
+            points = join_points(*adjusted)
+            length = choice.length if choice.loop else sum((end - start).norm() for start, end in pairwise(points))
+            revised = replace(choice, points=points, length=length)
+        else:
+            revised = published[index]
+        if revised.points != published[index].points:
+            rejected = _vertex_rejection(choice, revised, lines[index:index + 2], settings, boundary)
+            if not rejected and regions and not _keeps_vertex_coverage(index, revised, lines, published, regions, settings):
+                rejected = "El ajuste aumenta el hueco de cobertura"
+        final = published[index] if rejected else revised
+        count, reasons = _vertex_diagnostics(final.points, final.vertex_arcs, settings, rejected)
+        published[index] = replace(final, vertex_exceptions=count, vertex_reasons=reasons)
+    return tuple(published)
+
+
 def generate(passages, headers, settings, target=None, boundary=None,
              cancelled=lambda: False, progress=lambda _: None, overrides=None):
+    """Plan a route from ordered visits and selected headlands in a metre-based CRS.
+
+    Args:
+        passages: Sequence of visits in work order. A line may occur more than once.
+        headers: Iterable of ``(identifier, Line)`` pairs for selected headlands.
+        settings: Machine and route options for this run.
+        target: Optional polygon restricting coverage evaluation.
+        boundary: Optional polygon restricting maneuver geometry.
+        cancelled: Callback that returns true when the task should stop.
+        progress: Callback receiving a percentage from 0 to 100.
+        overrides: Optional mapping from zero-based transition index to TurnOverride.
+
+    Returns:
+        A Result containing trimmed passages, turns, and any coverage gaps.
+        Infeasible turns are recorded as pending and the route continues.
+
+    Raises:
+        Cancelled: If the cancellation callback requests a stop.
+        ValueError: If the selection, settings, overrides, or polygons are invalid.
+    """
     overrides = overrides or {}
     if settings.mode == "Lazo" and overrides:
         raise ValueError("Los ajustes por empalme se aplican en Simple y BOTA.")
@@ -1168,7 +1377,7 @@ def generate(passages, headers, settings, target=None, boundary=None,
         progress(50 * (index + 1) / (len(lines) - 1))
 
     choices = _initial_route(candidates, lines, check)
-    remaining, area, evaluations, coverage = None, None, 0, ()
+    remaining, area, evaluations, coverage, regions = None, None, 0, (), ()
     if settings.mode == "BOTA" or forced_bota:
         radii = settings.fillet_radii()
         # A dislocated turn can supply a geometrically valid connection when
@@ -1293,11 +1502,7 @@ def generate(passages, headers, settings, target=None, boundary=None,
                     evaluations += used
                     if recovered is not None:
                         choices[index], turn_areas[index], regions[index] = recovered
-    choices = tuple(
-        replace(choice, points=densify(choice.points, settings.vertex_spacing,
-                                       minimum_spacing=settings.minimum_vertex_spacing if choice.bota_count else 0.0))
-        if choice else None for choice in choices
-    )
+    choices = _finalize_vertices(choices, lines, settings, regions, boundary, check)
     if settings.mode == "BOTA" or forced_bota:
         coverage, remaining, area = _evaluate_turns(choices, regions, lines, settings, check)
     geometries = _pass_geometries(lines, choices)

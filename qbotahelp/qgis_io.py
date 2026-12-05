@@ -52,6 +52,12 @@ REASONS = {
 
 @dataclass(frozen=True, slots=True)
 class Reference:
+    """Selection of a QGIS feature part, optionally narrowed to one passage.
+
+    The original click and its CRS allow the span to be recalculated after a
+    headland or working CRS change. The stored span uses metre-based stations.
+    """
+
     layer_id: str
     fid: int
     part: int
@@ -273,10 +279,18 @@ class PassageLocator:
 
 
 def passage_span(line, click, headers, tolerance):
+    """Locate the station interval of the passage under the click, if bounded."""
     return PassageLocator(headers, tolerance).span(line, click)
 
 
 class GenerationTask(QgsTask):
+    """Run route planning in a worker and notify the panel on the main thread.
+
+    The task copies optional polygons as WKB and reconstructs them in the worker.
+    The completion callback receives ``(result, error)``. Both are None on
+    cancellation without an error.
+    """
+
     def __init__(self, passages, headers, settings, target, boundary, callback, overrides=None):
         super().__init__(tr("QBotaHelp · Generar recorrido"), QgsTask.Flag.CanCancel)
         self.inputs = (passages, headers, settings)
@@ -320,6 +334,8 @@ NUMBER = QMetaType.Type.Double
 SPANISH_FIELD_ALIASES = {
     "radio_fijo": "Radio BOTA3 hacia la cabecera (m)",
     "radio_variable": "Radio BOTA3 desde la cabecera (m)",
+    "vertices_fuera_rango": "Separaciones fuera de rango",
+    "motivo_vertices": "Observaciones de vértices",
 }
 
 
@@ -380,6 +396,7 @@ def _passage_number_layer(result, crs):
 
 
 def publish_manual(points, connection, angle, missing, machine, toward_headland, crs):
+    """Append a manual junction to a compatible output layer or create that layer."""
     fields = [("maquina", TEXT), ("sentido", TEXT), ("tipo", TEXT), ("angulo", NUMBER),
               ("radio_concord_m", NUMBER), ("radio_bota_m", NUMBER), ("hueco_m2", NUMBER)]
     values = [machine, tr("Pasada → cabecera" if toward_headland else "Cabecera → pasada"),
@@ -416,6 +433,11 @@ def publish_manual(points, connection, angle, missing, machine, toward_headland,
 
 
 def publish(result, machine, mode, crs):
+    """Create and return the temporary output layers for a completed route.
+
+    Call on the main QGIS thread. Each run gets its own layer group. Route and
+    maneuver layers use the same finalized turn points from the Result.
+    """
     pass_rows = [
         (as_geometry(points), [index, passage.identifier, int(reverse)])
         for index, (passage, reverse, points) in enumerate(
@@ -459,6 +481,7 @@ def publish(result, machine, mode, crs):
                 tr("Sobre la cabecera" if maneuver.loop_on_headland else "Final de las pasadas") if loop else None,
                 reference if loop else None, maneuver.to_trim if loop else None,
                 *entry_exit, *actual_ends,
+                maneuver.vertex_exceptions, ", ".join(tr(reason) for reason in maneuver.vertex_reasons) or None,
             ]))
 
     layers = [
@@ -483,7 +506,8 @@ def publish(result, machine, mode, crs):
                 ("der_lograda_m", NUMBER), ("recorte_a_m", NUMBER), ("radio_central_m", NUMBER),
                 ("ubicacion_lazo", TEXT), ("referencia_abertura", TEXT), ("recorte_entrada_m", NUMBER),
                 ("entrada_pedida_m", NUMBER), ("salida_pedida_m", NUMBER),
-                ("entrada_lograda_m", NUMBER), ("salida_lograda_m", NUMBER)],
+                ("entrada_lograda_m", NUMBER), ("salida_lograda_m", NUMBER),
+                ("vertices_fuera_rango", INTEGER), ("motivo_vertices", TEXT)],
                turn_rows, QgsLineSymbol.createSimple({"line_color": "#d97706", "line_width": "0.8"})),
         _layer("Pasadas", "LineString", crs,
                [("orden", INTEGER), ("origen", TEXT), ("invertida", INTEGER)],

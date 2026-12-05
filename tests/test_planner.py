@@ -4,9 +4,9 @@ from dataclasses import replace
 from itertools import pairwise
 from unittest.mock import patch
 
-from qgis.core import QgsGeometry
+from qgis.core import Qgis, QgsGeometry
 
-from qbotahelp.geometry import Line, Point, smooth_headland
+from qbotahelp.geometry import Line, Point, smooth_headland, vertex_spans
 from qbotahelp.headlands import Headlands
 from qbotahelp.patterns import passage_order
 from qbotahelp.planner import (
@@ -24,6 +24,7 @@ from qbotahelp.planner import (
 )
 from qbotahelp.qgis_io import GenerationTask, passage_span
 from qbotahelp.turns import (
+    FilletBand,
     _turn_centers,
     bota_connections,
     bota_straight_lengths,
@@ -498,6 +499,19 @@ class PlannerTest(unittest.TestCase):
         self.assertGreaterEqual(min(lengths), 1 - 1e-7)
         self.assertLessEqual(max(lengths), 1.5 + 1e-7)
 
+    def test_manual_bota3_applies_the_two_arc_limits_independently(self):
+        settings = replace(self.bota, width=30, vertex_spacing=0.6, bota_turn_vertex_spacing=0.3,
+                           bota_fillet_vertex_spacing=1.1)
+        _, turn, _, _ = manual_connection(
+            self.top[1], Point(-80, 0), self.a, Point(0, -45), settings, JunctionOverride("bota3", 30, 14), False,
+        )
+        arcs = [(points, spec) for points, spec in vertex_spans(turn.points, turn.vertex_arcs) if spec]
+        for (points, spec), (minimum, maximum) in zip(arcs, ((0.25, 0.3), (0.6, 1.1)), strict=True):
+            self.assertLessEqual(max((b - a).norm() for a, b in pairwise(points)), maximum + 1e-7)
+            self.assertGreater(min((b - a).norm() for a, b in pairwise(points)), minimum)
+            for point in points:
+                self.assertAlmostEqual((point - spec.arc.center).norm(), spec.arc.radius)
+
     def test_manual_bota3_keeps_a_one_metre_straight_when_longer_ones_cannot_be_used(self):
         override = JunctionOverride("bota3", 30, 14)
         args = self.top[1], Point(-80, 0), self.a, Point(0, -45), self.bota, override, False
@@ -680,6 +694,17 @@ class PlannerTest(unittest.TestCase):
         self.assertIsNone(result.maneuvers[0].variable_radius)
         self.assertAlmostEqual(result.remaining_area, 0)
 
+        verified = generate(passages, [("cabecera", header)], replace(settings, verify_vertices=True,
+                                                                     minimum_vertex_spacing=0.68))
+        adjusted, = verified.maneuvers
+        self.assertIsNotNone(adjusted.vertex_exceptions)
+        self.assertEqual((adjusted.fixed_radius, adjusted.departure_fillet), (10, 60))
+        self.assertEqual((adjusted.points[0], adjusted.points[-1]), (turn.points[0], turn.points[-1]))
+        (_, _, published), = route_sections(verified.geometries, verified.maneuvers)
+        swath = as_geometry(published).buffer(15, 24, Qgis.EndCapStyle.Flat, Qgis.JoinStyle.Round, 2)
+        raw_gap = verified.turn_coverage[0].area.difference(swath).area()
+        self.assertAlmostEqual(verified.remaining_area, 0 if raw_gap <= 0.01 else raw_gap)
+
     def test_bota_keeps_the_largest_concordance_radius_when_the_longest_straight_covers_the_passage(self):
         header = ("head", line((-200, 0), (340, 0)))
         first = line((75, -150), (0, 0))
@@ -767,6 +792,80 @@ class PlannerTest(unittest.TestCase):
         for maneuver, spacing in ((fine, 0.3), (coarse, 1.5)):
             self.assertLessEqual(max((b - a).norm() for a, b in pairwise(maneuver.points)),
                                  spacing + 1e-7)
+
+    def test_verified_fillet_uses_the_stricter_limit_and_reports_an_incompatible_minimum(self):
+        slanted = line((80, 0), (110, -30 * math.sqrt(3)))
+        passages = Passage("1", self.a, True), Passage("2", slanted)
+        settings = replace(self.simple, vertex_spacing=0.6, minimum_vertex_spacing=0.35,
+                           fillet_bands=(FilletBand(90, 120, 12.5, 0.85), FilletBand(120, 135, 15, 0.3)))
+        original, = generate(passages, (self.top,), settings).maneuvers
+        result = generate(passages, (self.top,), replace(settings, verify_vertices=True))
+        verified, = result.maneuvers
+
+        self.assertEqual(verified.vertex_reasons, ("Separación menor que la mínima",))
+        self.assertGreater(verified.vertex_exceptions, 0)
+        self.assertEqual(verified.vertex_arcs, original.vertex_arcs)
+        self.assertEqual((verified.points[0], verified.points[-1]), (original.points[0], original.points[-1]))
+        self.assertIsNone(original.vertex_exceptions)
+        revised = {spec: points for points, spec in vertex_spans(verified.points, verified.vertex_arcs) if spec}
+        for points, spec in vertex_spans(original.points, original.vertex_arcs):
+            if not spec:
+                continue
+            limit = min(settings.vertex_spacing, spec.maximum)
+            self.assertLessEqual(max((b - a).norm() for a, b in pairwise(revised[spec])), limit + 1e-7)
+            if spec.maximum > limit:
+                self.assertGreater(max((b - a).norm() for a, b in pairwise(points)), limit)
+            for point in revised[spec]:
+                self.assertAlmostEqual((point - spec.arc.center).norm(), spec.arc.radius)
+
+    def test_verification_keeps_the_original_turn_if_it_would_leave_the_boundary(self):
+        passages = Passage("1", self.a, True), Passage("2", self.c)
+        settings = replace(self.simple, vertex_spacing=0.5, fillet_bands=(FilletBand(90, 120, 12.5, 0.9),))
+        original, = generate(passages, (self.top,), settings).maneuvers
+        boundary = as_geometry(original.points).buffer(0.001, 8)
+        result = generate(passages, (self.top,), replace(settings, verify_vertices=True), boundary=boundary)
+        verified, = result.maneuvers
+
+        self.assertEqual(result.reasons, ("",))
+        self.assertEqual(verified.points, original.points)
+        self.assertGreater(verified.vertex_exceptions, 0)
+        self.assertIn("El ajuste sale del límite de circulación", verified.vertex_reasons)
+
+    def test_verification_redistributes_a_reused_turn_without_removing_corners(self):
+        header = ("head", line((-100, 0), (200, 0)))
+        passages = Passage("1", self.a, True), Passage("2", self.b)
+        drawn = generate(passages, (header,), self.simple)
+        turn, = drawn.maneuvers
+        center = len(turn.points) // 2
+        extra = (turn.points[center - 1] + turn.points[center]) * 0.5
+        guide = Line((*drawn.geometries[0][:-1], *turn.points[:center], extra, *turn.points[center:],
+                      *drawn.geometries[1][1:]))
+        selected = []
+        for click in (Point(0, -80), Point(40, -80)):
+            start, end = passage_span(guide, click, [header], 1)
+            selected.append(Passage(str(len(selected)), Line(guide.slice(start, end)), False,
+                                    SourceRange(("route", 1, 0), guide, start, end)))
+        original, = generate(selected, (header,), self.simple).maneuvers
+        verified, = generate(selected, (header,), replace(self.simple, verify_vertices=True,
+                                                           minimum_vertex_spacing=0.35)).maneuvers
+
+        self.assertTrue(verified.source_reused)
+        self.assertLess(len(verified.points), len(original.points))
+        self.assertLess(as_geometry(verified.points).hausdorffDistance(as_geometry(original.points)), 1e-7)
+
+    def test_verification_keeps_the_lazo_contact_and_arc_endpoints(self):
+        passages = Passage("1", self.a, True), Passage("2", line((8, 0), (8, -150)))
+        settings = Settings("Lazo", 10, 0.15, vertex_spacing=0.7, loop_on_headland=True,
+                            minimum_vertex_spacing=0.68)
+        original, = generate(passages, (self.top,), settings).maneuvers
+        verified, = generate(passages, (self.top,), replace(settings, verify_vertices=True)).maneuvers
+
+        self.assertIsNotNone(verified.vertex_exceptions)
+        self.assertEqual(verified.loop, original.loop)
+        for spec in verified.vertex_arcs:
+            for point in (spec.arc.start, spec.arc.end):
+                self.assertTrue(any((point - actual).norm() <= 1e-7 for actual in verified.points))
+        self.assertAlmostEqual(max(point.y for point in verified.points), 0)
 
     def test_user_can_mix_bota3_and_botafillet_with_independent_radii(self):
         header = ("head", line((-200, 0), (340, 0)))

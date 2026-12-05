@@ -18,12 +18,13 @@ Marca las pasadas y las cabeceras en el mapa. QBotaHelp genera un recorrido edit
 
 ### Perfiles incluidos
 
-| Perfil | Ancho de trabajo | Distancia mínima entre vértices de BOTA3 |
+| Perfil | Ancho de trabajo | Distancia mínima compartida entre vértices |
 | --- | --- | --- |
-| PV John Deere 36,576M | 36,567 m | 0,7 m |
-| PV CaseIH 30M | 30 m | 1 m |
+| PV John Deere 36,576M | 36,567 m | 0,5 m |
+| PV John Deere 30M | 30 m | 0,5 m |
+| PV CaseIH 30M | 30 m | 0,8 m |
 
-En ambos perfiles, el radio mínimo de giro es de 10 m. BOTA3 usa un margen de seguridad de 0,150 m en la línea guía y radios de concordancia de 10 a 60 m. El radio principal es de 10 m al entrar en la cabecera y de 10 a 18 m al salir. La separación máxima entre vértices es de 1,5 m. En BOTA3, la separación mínima se aplica cuando hay espacio entre las tangencias.
+Los tres perfiles tienen un radio mínimo de giro de 10 m. BOTA3 usa un arco principal de 10 m, un margen de 0,150 m en la línea guía y radios de concordancia de 10 a 30 m. El máximo compartido entre vértices es de 1,5 m. Los dos perfiles John Deere solo difieren en el ancho de trabajo.
 
 ## Instalación
 

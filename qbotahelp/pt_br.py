@@ -153,11 +153,9 @@ TRANSLATIONS = {
         "A segurança máxima deve ser igual ou maior que a inicial. Use zero para desativar a faixa.",
     "Seguridad de la línea guía aplicada: {margin:.3f} m.": "Segurança aplicada à linha guia: {margin:.3f} m.",
     "Distancia mín. entre vértices (m)": "Distância mín. entre vértices (m)",
-    "Se aplica al arco, la recta y la concordancia de BOTA3 cuando cabe entre tangencias.":
-        "Vale para o arco, a reta e a concordância do BOTA3 quando há espaço entre as tangências.",
+    "Se usa en BOTA3 y al verificar toda la maniobra. Con cero, se aplica solo el máximo.":
+        "Vale para o BOTA3 e para a verificação de toda a manobra. Com zero, aplica apenas o máximo.",
     "Guardar": "Salvar",
-    "La distancia mínima entre vértices de BOTA3 debe ser igual o menor que la máxima.":
-        "A distância mínima entre vértices do BOTA3 deve ser menor ou igual à máxima.",
     "Nombre de la máquina": "Nome da máquina",
     "Indica un nombre para el perfil.": "Informe um nome para o perfil.",
     "Ya existe un perfil con ese nombre.": "Já existe um perfil com esse nome.",
@@ -212,8 +210,8 @@ TRANSLATIONS = {
     "Indica un radio mínimo positivo y una tolerancia válida.": "Informe um raio mínimo positivo e uma tolerância válida.",
     "Elige el modo Simple, BOTA o Lazo.": "Escolha o modo Simples, BOTA ou Laço.",
     "La distancia máxima entre vértices debe ser positiva.": "A distância máxima entre vértices deve ser positiva.",
-    "La distancia mínima entre vértices de BOTA3 debe estar entre cero y la máxima.":
-        "A distância mínima entre vértices do BOTA3 deve estar entre zero e a máxima.",
+    "La distancia mínima entre vértices debe estar entre cero y la máxima.":
+        "A distância mínima entre vértices deve estar entre zero e a máxima.",
     "La seguridad de la línea guía debe ser mayor o igual a cero.":
         "A margem de segurança da linha guia deve ser maior ou igual a zero.",
     "El recorte A debe ser positivo o cero.": "O recuo A deve ser positivo ou zero.",
@@ -253,9 +251,30 @@ TRANSLATIONS = {
     "No se pudieron escribir los resultados de {name}.": "Não foi possível gravar os resultados de {name}.",
     "No se pudo agregar el empalme a la capa manual.": "Não foi possível adicionar a conexão à camada manual.",
     "tramo {number}": "trecho {number}",
+    "Verificar y ajustar vértices": "Verificar e ajustar vértices",
+    "Revisa la distancia entre vértices de cada maniobra generada.":
+        "Verifica a distância entre os vértices de cada manobra gerada.",
+    "Distancia máx. en el arco de giro (m)": "Distância máx. no arco de giro (m)",
+    "Distancia máx. en la concordancia (m)": "Distância máx. na concordância (m)",
+    "Usar máximo compartido": "Usar máximo compartilhado",
+    "Las distancias máximas de los arcos deben ser positivas o usar el máximo compartido.":
+        "As distâncias máximas dos arcos devem ser positivas ou usar o máximo compartilhado.",
+    "La distancia máxima por rango debe ser positiva o usar el máximo compartido.":
+        "A distância máxima por faixa deve ser positiva ou usar o máximo compartilhado.",
+    "Separación menor que la mínima": "Espaçamento abaixo do mínimo",
+    "Separación mayor que la máxima": "Espaçamento acima do máximo",
+    "El ajuste sale del límite de circulación": "O ajuste ultrapassa o limite de circulação",
+    "El ajuste introduce un cruce en la maniobra": "O ajuste cria um cruzamento na manobra",
+    "El ajuste pierde el apoyo en la cabecera": "O ajuste perde o apoio na cabeceira",
+    "El ajuste supera la tolerancia de la cabecera": "O ajuste ultrapassa a tolerância da cabeceira",
+    "El ajuste aumenta el hueco de cobertura": "O ajuste aumenta a falha de cobertura",
+    "Maniobras con excepciones de vértices ({count}). Consulta la capa Maniobras.":
+        "Manobras com exceções de vértices ({count}). Consulte a camada Manobras.",
 }
 
 FIELD_ALIASES = {
+    "vertices_fuera_rango": "Espaçamentos fora da faixa",
+    "motivo_vertices": "Observações sobre os vértices",
     "ajuste_cabecera_m": "Ajuste na cabeceira (m)",
     "angulo": "Ângulo (°)",
     "angulo_entrada": "Ângulo de entrada (°)",

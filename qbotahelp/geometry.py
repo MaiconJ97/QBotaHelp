@@ -15,6 +15,7 @@ from math import (
     pi,
     sin,
     sqrt,
+    tan,
     tau,
 )
 
@@ -200,6 +201,17 @@ def sign(value):
 def _corner_arc(incoming, outgoing, angle, radius):
     direction = sign(angle)
     incoming_normal = incoming.direction.left() * (direction * radius)
+    if abs(incoming.station + incoming.length - outgoing.station) <= EPS:
+        # Compute setbacks at the shared vertex without intersecting near-parallel offsets.
+        setback = radius * tan(abs(angle) / 2)
+        before = incoming.length - setback
+        if not incoming.contains(before) or not outgoing.contains(setback):
+            return None
+        start = incoming.point(before)
+        end = outgoing.point(setback)
+        center = start + incoming_normal
+        return outgoing.station - setback, outgoing.station + setback, Arc(center, radius, start, end, direction)
+
     outgoing_normal = outgoing.direction.left() * (direction * radius)
     center = intersection(incoming.start + incoming_normal, incoming.direction,
                           outgoing.start + outgoing_normal, outgoing.direction)

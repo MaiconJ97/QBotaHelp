@@ -23,7 +23,12 @@ from qbotahelp.planner import (
     route_sections,
 )
 from qbotahelp.qgis_io import GenerationTask, passage_span
-from qbotahelp.turns import _turn_centers, bota_connections, simple_connections
+from qbotahelp.turns import (
+    _turn_centers,
+    bota_connections,
+    bota_straight_lengths,
+    simple_connections,
+)
 
 
 def line(*coordinates):
@@ -103,6 +108,24 @@ class PlannerTest(unittest.TestCase):
                 self.assertAlmostEqual(min(p.x for p in turn.points), min(0, across) - 5, delta=0.011)
                 self.assertAlmostEqual(max(p.x for p in turn.points), max(0, across) + 10, delta=0.011)
                 self.assertAlmostEqual(max(p.y for p in turn.points), 0)
+
+    def test_headland_entry_and_exit_openings_follow_the_turn_direction(self):
+        first = line((0, -150), (0, 0))
+        for from_passes, requested in ((True, (5, 10)), (False, (12, 40))):
+            settings = Settings("Lazo", 10, 0.15, loop_cut=0, loop_openings=requested, loop_on_headland=True,
+                                loop_openings_from_passes=from_passes, loop_openings_by_headland=True)
+            for across in (30, -30):
+                with self.subTest(from_passes=from_passes, across=across):
+                    last = line((across, 0), (across, -150))
+                    result = generate((Passage("1", first), Passage("2", last)), (self.top,), settings)
+
+                    self.assertEqual(result.reasons, ("",))
+                    turn, = result.maneuvers
+                    enter, leave = turn.actual_loop_openings
+                    self.assertAlmostEqual(enter, requested[0], delta=0.01)
+                    self.assertAlmostEqual(leave, requested[1], delta=0.01)
+                    left, right = turn.loop.openings(from_passes)
+                    self.assertEqual((left, right), (enter, leave) if across > 0 else (leave, enter))
 
     def test_two_metre_openings_form_two_tangent_shoulders_on_skew_passes(self):
         first = line((0, -180), (0, 0))
@@ -369,6 +392,24 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual((smooth[0], smooth[-1]), (corner.points[0], corner.points[-1]))
         self.assertTrue(any(p.x < 0 and p.y > 0 for p in smooth))
 
+    def test_headland_rounds_nearly_straight_vertices_in_project_coordinates(self):
+        # Headland vertices from the 13 → 14 and 17 → 18 transitions in Area 12v2.
+        for coordinates in (
+            ((664330.7837117783, 7139176.475867263), (664329.1115339776, 7139179.899217213),
+             (664327.3554056463, 7139183.494435349)),
+            ((664243.9881055804, 7139431.225181357), (664242.7064241961, 7139435.015547035),
+             (664241.4247361101, 7139438.805910635)),
+        ):
+            with self.subTest(vertex=coordinates[1]):
+                source = line(*coordinates)
+                rounded = smooth_headland(source.points, 10, 1, 1.5)
+
+                first, approach, departure, last = rounded
+                self.assertEqual((first, last), (source.points[0], source.points[-1]))
+                for contact, segment in zip((approach, departure), source.segments):
+                    self.assertLess((contact - segment.point(segment.projection(contact))).norm(), 1e-8)
+                    self.assertLess((contact - source.points[1]).norm(), 1e-4)
+
     def test_headland_groups_close_vertices_at_the_machine_radius(self):
         corner = line(
             (-1.5045652, -1.6316975), (-0.7940922, -0.7797068), (0, 0), (0.8710715, 0.6914926),
@@ -447,6 +488,22 @@ class PlannerTest(unittest.TestCase):
         self.assertGreaterEqual(min(lengths), 1 - 1e-7)
         self.assertLessEqual(max(lengths), 1.5 + 1e-7)
 
+    def test_manual_bota3_keeps_a_one_metre_straight_when_longer_ones_cannot_be_used(self):
+        override = JunctionOverride("bota3", 30, 14)
+        args = self.top[1], Point(-80, 0), self.a, Point(0, -45), self.bota, override, False
+
+        def shortest_only(*args, **kwargs):
+            yield from (option for option in bota_connections(*args, **kwargs) if option.straight == 1)
+
+        with patch("qbotahelp.planner.bota_connections", side_effect=shortest_only):
+            _, turn, _, _ = manual_connection(*args)
+
+        self.assertEqual(turn.straight, 1)
+
+    def test_bota_straight_lengths_keep_the_old_intermediate_steps_within_the_new_limits(self):
+        self.assertEqual(bota_straight_lengths(10), (10, 7.5, 5.625, 3.75, 1.875, 1))
+        self.assertEqual(bota_straight_lengths(18), (10, 6.75, 3.375, 1))
+
     def test_bota_circle_and_fillet_connect_tangentially(self):
         headland = self.top[1]
         connections = list(bota_connections(headland, 100, self.a, 14, 30, 36.578))
@@ -462,6 +519,12 @@ class PlannerTest(unittest.TestCase):
             unit_guide = (points[-1] - points[-2]) * (1 / (points[-1] - points[-2]).norm())
             self.assertGreater(unit_head.dot(Point(1, 0)), 0.999)
             self.assertGreater(unit_guide.dot(Point(0, -1)), 0.999)
+            segments = [end - start for start, end in pairwise(points)]
+            bridge, = (index for index, segment in enumerate(segments)
+                       if abs(segment.norm() - turn.straight) < 1e-7)
+            for adjacent in (segments[bridge - 1], segments[bridge + 1]):
+                tangent = segments[bridge].dot(adjacent) / (turn.straight * adjacent.norm())
+                self.assertGreater(tangent, 0.999)
 
     def test_bota_circle_reaches_the_offset_crossing_on_a_curved_headland(self):
         headland = line((-100, 0), (0, 0), (60, 30))
@@ -551,12 +614,12 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(result.reasons, ("",))
         turn, = result.maneuvers
         self.assertAlmostEqual(turn.headland_shift, 0.015)
-        self.assertEqual((turn.fixed_radius, turn.departure_fillet, turn.departure_straight), (10, 60, 7.5))
+        self.assertEqual((turn.fixed_radius, turn.departure_fillet, turn.departure_straight), (10, 60, 10))
         self.assertEqual(result.percent, 100)
         self.assertIsNone(result.maneuvers[0].variable_radius)
         self.assertAlmostEqual(result.remaining_area, 0)
 
-    def test_bota_stops_at_the_largest_concordance_radius_that_covers_the_passage(self):
+    def test_bota_keeps_the_largest_concordance_radius_when_the_longest_straight_covers_the_passage(self):
         header = ("head", line((-200, 0), (340, 0)))
         first = line((75, -150), (0, 0))
         last = line((120, 0), (195, -150))
@@ -567,8 +630,36 @@ class PlannerTest(unittest.TestCase):
             result = generate(passages, [header], settings, target)
 
         self.assertEqual(result.maneuvers[0].fillet_radius, 60)
+        self.assertEqual(result.maneuvers[0].departure_straight, 10)
         self.assertEqual(result.remaining_area, 0)
         self.assertEqual({call.args[4] for call in dislocated.call_args_list}, {60})
+
+    def test_bota_tries_a_smaller_concordance_radius_for_a_longer_straight(self):
+        header = ("head", line((-200, 0), (340, 0)))
+        passages = (
+            Passage("1", line((75, -150), (0, 0)), False),
+            Passage("2", line((120, 0), (195, -150)), False),
+        )
+        target = rectangle(-7.92, -17.92, -7.56, -17.56)
+        settings = Settings("BOTA", 10, 1, 30, 10, 10, 25, 59.5, 60)
+
+        def bounded_straight(headland, station, guide, radius, fillet, width, spacing, **kwargs):
+            maximum = 7.5 if fillet == 60 else 10
+            yield from (option for option in bota_connections(headland, station, guide, radius, fillet, width,
+                                                             spacing, **kwargs) if option.straight <= maximum)
+
+        cases = (
+            (target, {}, 0),
+            (rectangle(500, 500, 501, 501), {0: TurnOverride(departure=JunctionOverride("bota3"))}, None),
+        )
+        for coverage_target, overrides, remaining in cases:
+            with self.subTest(overrides=overrides):
+                with patch("qbotahelp.planner.bota_connections", side_effect=bounded_straight):
+                    result = generate(passages, (header,), settings, coverage_target, overrides=overrides)
+
+                turn, = result.maneuvers
+                self.assertEqual((turn.departure_straight, turn.departure_fillet), (10, 59.5))
+                self.assertEqual(result.remaining_area, remaining)
 
     def test_bota_descends_to_the_minimum_when_higher_radii_do_not_fit(self):
         header = ("head", line((-200, 0), (340, 0)))

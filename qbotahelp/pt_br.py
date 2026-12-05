@@ -28,13 +28,11 @@ TRANSLATIONS = {
     "Desde las pasadas": "A partir das passadas",
     "Desde el eje de salida": "A partir do eixo de saída",
     "Abertura": "Abertura",
-    "Izquierda (m)": "Esquerda (m)",
-    "Derecha (m)": "Direita (m)",
-    "Extra izquierda (m)": "Extra à esquerda (m)",
-    "Extra derecha (m)": "Extra à direita (m)",
-    "Mirando hacia la cabecera desde la pasada de salida.": "Considere o sentido da passada de saída até a cabeceira.",
-    "Metros por fuera de las dos pasadas, mirando en el sentido de salida.":
-        "Metros além das duas passadas, medidos no sentido de saída.",
+    "Al entrar en la cabecera (m)": "Ao entrar na cabeceira (m)",
+    "Al salir de la cabecera (m)": "Ao sair da cabeceira (m)",
+    "Distancia extra por fuera de cada pasada.": "Distância extra para fora de cada passada.",
+    "Ambas distancias se miden desde el eje de la pasada que llega a la cabecera.":
+        "As duas distâncias são medidas a partir do eixo da passada que chega à cabeceira.",
     "Cabeceras y pasadas": "Cabeceiras e passadas",
     "Marcar cabeceras": "Selecionar cabeceiras",
     "Quitar última": "Remover última",
@@ -214,8 +212,7 @@ TRANSLATIONS = {
     "La seguridad de la línea guía debe ser mayor o igual a cero.":
         "A margem de segurança da linha guia deve ser maior ou igual a zero.",
     "El recorte A debe ser positivo o cero.": "O recuo A deve ser positivo ou zero.",
-    "Indica aberturas izquierda y derecha mayores o iguales a cero.":
-        "Informe aberturas à esquerda e à direita maiores ou iguais a zero.",
+    "Las aberturas deben ser mayores o iguales a cero.": "As aberturas devem ser maiores ou iguais a zero.",
     "BOTA requiere un ancho positivo y radios válidos, iguales o mayores al mínimo.":
         "O modo BOTA exige largura positiva e raios iguais ou maiores que o mínimo.",
     "El máximo de concordancia debe ser igual o mayor al mínimo.":
@@ -267,6 +264,8 @@ FIELD_ALIASES = {
     "der_lograda_m": "Abertura direita obtida (m)",
     "der_pedida_m": "Abertura direita solicitada (m)",
     "desde": "Da passada",
+    "entrada_lograda_m": "Abertura obtida na entrada da cabeceira (m)",
+    "entrada_pedida_m": "Abertura solicitada na entrada da cabeceira (m)",
     "hasta": "Até a passada",
     "hueco_m2": "Área sem cobertura (m²)",
     "invertida": "Invertida",
@@ -289,6 +288,8 @@ FIELD_ALIASES = {
     "recta_entrada_m": "Reta da entrada (m)",
     "recta_salida_m": "Reta da saída (m)",
     "referencia_abertura": "Referência da abertura",
+    "salida_lograda_m": "Abertura obtida na saída da cabeceira (m)",
+    "salida_pedida_m": "Abertura solicitada na saída da cabeceira (m)",
     "sentido": "Sentido",
     "tipo": "Tipo",
     "tipo_entrada": "Tipo de entrada",

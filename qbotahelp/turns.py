@@ -18,6 +18,7 @@ from .geometry import (
 )
 
 GUIDE_CLEARANCE = 0.2
+BOTA_MAX_STRAIGHT = 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +224,11 @@ def _turn_centers(headland, station, guide, radius, width, anchor_shift=0.0, *, 
             yield (center - joint).norm(), along, anchor, center, side
 
 
+def bota_straight_lengths(radius):
+    intermediate = (fraction * 0.75 * radius for fraction in (1, 0.75, 0.5, 0.25))
+    return (BOTA_MAX_STRAIGHT, *(length for length in intermediate if 1.0 < length < BOTA_MAX_STRAIGHT), 1.0)
+
+
 def bota_connections(headland, station, guide, radius, fillet_radius, width, spacing=DEFAULT_VERTEX_SPACING,
                      *, anchor_shift=0.0, guide_clearance=GUIDE_CLEARANCE, minimum_spacing=0.0):
     centers = sorted(
@@ -233,11 +239,10 @@ def bota_connections(headland, station, guide, radius, fillet_radius, width, spa
     # range and coverage evaluation when assembling the two sides of a jump.
     window = max(50.0, 2 * (radius + width / 2), 2 * fillet_radius + 2 * width)
     max_travel = 2 * pi - 4 * asin(min(1.0, 0.9 / (2 * radius)))
-    for center_distance_to_joint, along, anchor, center, side in centers[:4]:
-        for fraction in (1, 0.75, 0.5, 0.25, 0):
-            straight = fraction * 0.75 * radius
-            combined_radii = radius + fillet_radius
-            center_distance = sqrt(combined_radii ** 2 + straight ** 2)
+    combined_radii = radius + fillet_radius
+    for straight in bota_straight_lengths(radius):
+        center_distance = sqrt(combined_radii ** 2 + straight ** 2)
+        for center_distance_to_joint, along, anchor, center, side in centers[:4]:
             for b in guide.near(0, window):
                 normal = b.direction.left() * (-side * fillet_radius)
                 for distance in _circle_roots(b, b.start + normal, center, center_distance):
@@ -262,9 +267,8 @@ def bota_connections(headland, station, guide, radius, fillet_radius, width, spa
                         continue
                     externality = sum(clearances) / max(1, len(clearances))
                     length = radius * turn_angle + straight + fillet_radius * fillet_angle
-                    bridge = (densify((leave, enter), spacing, minimum_spacing=minimum_spacing)
-                              if minimum_spacing and straight > EPS else ())
+                    bridge = densify((leave, enter), spacing, minimum_spacing=minimum_spacing) if minimum_spacing else ()
                     path = join_points(turn.points(spacing, minimum_spacing=minimum_spacing), bridge, fillet_points)
                     yield Connection(along, guide_station, path, length, radius,
-                                     (center_distance_to_joint, -straight, -externality), fillet_radius,
+                                     (-straight, center_distance_to_joint, -externality), fillet_radius,
                                      straight=straight, anchor_shift=anchor_shift)

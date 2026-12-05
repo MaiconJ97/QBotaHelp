@@ -32,6 +32,7 @@ from qgis.PyQt.QtGui import QColor, QFont
 from .geometry import EPS, Line, Point
 from .i18n import language, tr
 from .labels import passage_labels
+from .loop import opening_order
 from .planner import Cancelled, as_geometry, generate, route_sections
 from .pt_br import FIELD_ALIASES
 
@@ -426,8 +427,15 @@ def publish(result, machine, mode, crs):
         else:
             coverage = result.turn_coverage[index - 1] if result.turn_coverage else None
             loop = maneuver.loop
-            left, right = maneuver.loop_openings or (None, None)
-            actual_left, actual_right = maneuver.actual_loop_openings if loop else (None, None)
+            empty = (None, None)
+            left_right = actual_sides = entry_exit = actual_ends = empty
+            if loop:
+                side = loop.arcs[0].direction
+                requested = maneuver.loop_openings or empty
+                left_right = opening_order(requested, side, by_headland=maneuver.loop_openings_by_headland)
+                entry_exit = opening_order(left_right, side, by_headland=True)
+                actual_sides = loop.openings(maneuver.loop_openings_from_passes)
+                actual_ends = opening_order(actual_sides, side, by_headland=True)
             reference = tr("Desde las pasadas" if maneuver.loop_openings_from_passes else "Desde el eje de salida")
             turn_rows.append((as_geometry(maneuver.points), [
                 index, index + 1, "; ".join(maneuver.headlands), maneuver.fixed_radius,
@@ -441,10 +449,11 @@ def publish(result, machine, mode, crs):
                 maneuver.departure_fillet, maneuver.arrival_fillet,
                 coverage.percent if coverage else None, coverage.gap_area if coverage else None,
                 maneuver.departure_straight, maneuver.arrival_straight, maneuver.headland_shift,
-                left, right, actual_left, actual_right,
+                *left_right, *actual_sides,
                 maneuver.from_trim if loop else None, loop.radius if loop else None,
                 tr("Sobre la cabecera" if maneuver.loop_on_headland else "Final de las pasadas") if loop else None,
                 reference if loop else None, maneuver.to_trim if loop else None,
+                *entry_exit, *actual_ends,
             ]))
 
     layers = [
@@ -466,7 +475,9 @@ def publish(result, machine, mode, crs):
                 ("recta_salida_m", NUMBER), ("recta_entrada_m", NUMBER), ("ajuste_cabecera_m", NUMBER),
                 ("izq_pedida_m", NUMBER), ("der_pedida_m", NUMBER), ("izq_lograda_m", NUMBER),
                 ("der_lograda_m", NUMBER), ("recorte_a_m", NUMBER), ("radio_central_m", NUMBER),
-                ("ubicacion_lazo", TEXT), ("referencia_abertura", TEXT), ("recorte_entrada_m", NUMBER)],
+                ("ubicacion_lazo", TEXT), ("referencia_abertura", TEXT), ("recorte_entrada_m", NUMBER),
+                ("entrada_pedida_m", NUMBER), ("salida_pedida_m", NUMBER),
+                ("entrada_lograda_m", NUMBER), ("salida_lograda_m", NUMBER)],
                turn_rows, QgsLineSymbol.createSimple({"line_color": "#d97706", "line_width": "0.8"})),
         _layer("Pasadas", "LineString", crs,
                [("orden", INTEGER), ("origen", TEXT), ("invertida", INTEGER)],

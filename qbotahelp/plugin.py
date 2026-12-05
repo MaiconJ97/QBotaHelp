@@ -223,10 +223,10 @@ class Panel(QDockWidget):
         self._option(self.opening, "Desde las pasadas", "passes")
         self._option(self.opening, "Desde el eje de salida", "axis")
         self._row(form, "Abertura", self.opening)
-        self.loop_left = number_field(10)
-        self.loop_right = number_field(10)
-        form.addRow(QLabel(), self.loop_left)
-        form.addRow(QLabel(), self.loop_right)
+        self.loop_entry = number_field(10)
+        self.loop_exit = number_field(10)
+        self._row(form, "Al entrar en la cabecera (m)", self.loop_entry)
+        self._row(form, "Al salir de la cabecera (m)", self.loop_exit)
         self.opening_help = QLabel()
         self.opening_help.setWordWrap(True)
         form.addRow(self.opening_help)
@@ -845,16 +845,12 @@ class Panel(QDockWidget):
             self.maneuver_form.setRowVisible(widget, loop)
         supported = self.loop_position.currentData()
         self.maneuver_form.labelForField(self.loop_cut).setText(tr("Recorte mín. A (m)" if supported else "Recorte A (m)"))
-        for widget in (self.loop_left, self.loop_right, self.opening_help):
+        for widget in (self.loop_entry, self.loop_exit, self.opening_help):
             self.maneuver_form.setRowVisible(widget, custom)
         from_passes = opening == "passes"
-        left_label = "Extra izquierda (m)" if from_passes else "Izquierda (m)"
-        right_label = "Extra derecha (m)" if from_passes else "Derecha (m)"
-        self.maneuver_form.labelForField(self.loop_left).setText(tr(left_label))
-        self.maneuver_form.labelForField(self.loop_right).setText(tr(right_label))
         self.opening_help.setText(
-            tr("Metros por fuera de las dos pasadas, mirando en el sentido de salida."
-               if from_passes else "Mirando hacia la cabecera desde la pasada de salida.")
+            tr("Distancia extra por fuera de cada pasada."
+               if from_passes else "Ambas distancias se miden desde el eje de la pasada que llega a la cabecera.")
         )
         self.order_form.setRowVisible(self.stride, self.pattern.currentData() == "stride")
         coverage = not loop and (
@@ -980,10 +976,10 @@ class Panel(QDockWidget):
             machine = self.profiles.active
             mode = self.mode.currentData()
             opening = self.opening.currentData()
-            openings = (self.loop_left.value(), self.loop_right.value()) if opening != "auto" else None
+            openings = (self.loop_entry.value(), self.loop_exit.value()) if opening != "auto" else None
             settings = replace(self.settings, mode=mode, loop_cut=self.loop_cut.value(), loop_openings=openings,
                                loop_on_headland=self.loop_position.currentData(),
-                               loop_openings_from_passes=opening == "passes")
+                               loop_openings_from_passes=opening == "passes", loop_openings_by_headland=True)
             overrides = {} if mode == "Lazo" else self._overrides()
             forced_bota = any(turn.forces_bota for turn in overrides.values())
             try:

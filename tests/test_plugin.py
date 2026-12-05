@@ -338,8 +338,8 @@ class PluginTest(unittest.TestCase):
 
         self.panel.opening.setCurrentIndex(self.panel.opening.findData("axis"))
         self.panel.loop_cut.setValue(0.5)
-        self.panel.loop_left.setValue(12)
-        self.panel.loop_right.setValue(22)
+        self.panel.loop_entry.setValue(12)
+        self.panel.loop_exit.setValue(22)
         self.panel.loop_position.setCurrentIndex(1)
         self.panel.run()
         self.wait_for_result()
@@ -349,6 +349,7 @@ class PluginTest(unittest.TestCase):
         self.assertEqual((customized["izq_pedida_m"], customized["der_pedida_m"]), (12, 22))
         self.assertAlmostEqual(customized["izq_lograda_m"], 12)
         self.assertAlmostEqual(customized["der_lograda_m"], 22)
+        self.assertEqual((customized["entrada_pedida_m"], customized["salida_pedida_m"]), (12, 22))
         self.assertAlmostEqual(customized["radio_central_m"], 17)
         self.assertEqual(customized["ubicacion_lazo"], "Sobre la cabecera")
         self.assertGreater(customized["recorte_a_m"], 0.5)
@@ -356,8 +357,8 @@ class PluginTest(unittest.TestCase):
         self.assertIsNotNone(self.project.mapLayer(layers["Recorrido"].id()))
 
         self.panel.opening.setCurrentIndex(self.panel.opening.findData("passes"))
-        self.panel.loop_left.setValue(5)
-        self.panel.loop_right.setValue(10)
+        self.panel.loop_entry.setValue(5)
+        self.panel.loop_exit.setValue(10)
         self.panel.run()
         self.wait_for_result()
         group = self.project.layerTreeRoot().children()[0]
@@ -367,6 +368,8 @@ class PluginTest(unittest.TestCase):
         self.assertEqual((feature["izq_pedida_m"], feature["der_pedida_m"]), (5, 10))
         self.assertAlmostEqual(feature["izq_lograda_m"], 5)
         self.assertAlmostEqual(feature["der_lograda_m"], 10)
+        self.assertAlmostEqual(feature["entrada_lograda_m"], 5)
+        self.assertAlmostEqual(feature["salida_lograda_m"], 10)
 
     def test_flag_switch_updates_portuguese_ui_and_generated_results(self):
         headland = self.layer("Cabeceira", "LineString", "LINESTRING (-50 0,200 0)")
@@ -383,7 +386,7 @@ class PluginTest(unittest.TestCase):
         self.configure(minimum=10)
         self.panel.mode.setCurrentIndex(self.panel.mode.findData("Lazo"))
         self.panel.opening.setCurrentIndex(self.panel.opening.findData("passes"))
-        self.panel.loop_left.setValue(5)
+        self.panel.loop_entry.setValue(5)
         visits = self.panel.visits.copy()
         directions = self.panel.directions.copy()
 
@@ -397,7 +400,10 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(self.panel.mode.itemText(bota), "BOTA · Buscar cobertura total")
         self.assertIn("na área de cada manobra", self.panel.mode.itemData(bota, Qt.ItemDataRole.ToolTipRole))
         self.assertEqual(self.panel.opening.currentText(), "A partir das passadas")
-        self.assertEqual(self.panel.loop_left.value(), 5)
+        self.assertEqual(self.panel.loop_entry.value(), 5)
+        form = self.panel.maneuver_form
+        self.assertEqual(form.labelForField(self.panel.loop_entry).text(), "Ao entrar na cabeceira (m)")
+        self.assertEqual(form.labelForField(self.panel.loop_exit).text(), "Ao sair da cabeceira (m)")
         self.assertEqual(self.panel.header_button.text(), "Selecionar cabeceiras")
         self.assertEqual(self.panel.generate_button.text(), "Gerar percurso")
         self.assertEqual(self.plugin.manual_action.text(), "Conexão manual")

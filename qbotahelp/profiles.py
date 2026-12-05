@@ -21,7 +21,8 @@ MACHINE_PRESETS = {
     "PV John Deere 36,576M": replace(SPRAYER_SETTINGS, width=36.567, minimum_vertex_spacing=0.7),
     "PV CaseIH 30M": replace(SPRAYER_SETTINGS, width=30.0, minimum_vertex_spacing=1.0),
 }
-ROUTE_KEYS = {"mode", "loop_cut", "loop_openings", "loop_on_headland", "loop_openings_from_passes"}
+ROUTE_KEYS = {"mode", "loop_cut", "loop_openings", "loop_on_headland", "loop_openings_from_passes",
+              "loop_openings_by_headland"}
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,7 +12,7 @@ Marque as passadas e as cabeceiras no mapa. O QBotaHelp traça um percurso edit�
 | --- | --- |
 | **Simples** | Giros tangentes sobre a cabeceira, respeitando o raio mínimo de giro e os raios de concordância do perfil da máquina. |
 | **BOTA · Buscar cobertura total** | Busca cobrir toda a área de cada manobra. Testa primeiro o BOTAFILLET e usa o BOTA3 quando necessário. O resultado mostra as falhas de cobertura restantes. |
-| **Laço** | Desloca o giro para um lado e faz a ligação tangente com as passadas. Em **Sobre a cabeceira**, posiciona o círculo primeiro e ajusta cada conexão separadamente. Você também pode partir das extremidades das passadas e ajustar a abertura de cada lado. |
+| **Laço** | Desloca o giro para um lado e faz a ligação tangente com as passadas. Em **Sobre a cabeceira**, posiciona o círculo primeiro e ajusta cada conexão separadamente. Você pode definir a abertura ao entrar e ao sair da cabeceira ou partir das extremidades das passadas. |
 
 Use **Conexão manual** para ligar uma única passada à cabeceira com BOTAFILLET ou BOTA3. Em **Preferências**, você pode salvar perfis separados com os raios, a largura de trabalho e a distância máxima entre vértices de cada máquina.
 

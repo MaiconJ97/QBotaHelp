@@ -14,7 +14,7 @@ LEGACY_BANDS_KEY = "iturn/botafillet/bands"
 DEFAULT_MACHINE = "Máquina 1"
 DEFAULT_SETTINGS = Settings("Simple", 0, 1, fillet_min=30, fillet_max=30)
 SPRAYER_SETTINGS = Settings(
-    "Simple", 10, DEFAULT_SETTINGS.tolerance, fixed=10, lower=10, upper=18, fillet_min=10, fillet_max=60,
+    "Simple", 10, DEFAULT_SETTINGS.tolerance, fixed=10, fillet_min=10, fillet_max=60,
     vertex_spacing=1.5, guide_clearance=0.150,
 )
 MACHINE_PRESETS = {
@@ -37,6 +37,9 @@ class MachineProfiles:
 
 def _read_machine(data):
     defaults = asdict(DEFAULT_SETTINGS)
+    radius = data.get("concordance_radius")
+    if type(radius) in (int, float) and 0 < radius <= 100000:
+        data = {"fillet_min": radius, "fillet_max": radius, **data}
     values = {}
     for key in defaults.keys() - ROUTE_KEYS - {"fillet_bands"}:
         value = data.get(key, defaults[key])

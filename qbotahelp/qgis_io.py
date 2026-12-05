@@ -317,6 +317,10 @@ class GenerationTask(QgsTask):
 TEXT = QMetaType.Type.QString
 INTEGER = QMetaType.Type.Int
 NUMBER = QMetaType.Type.Double
+SPANISH_FIELD_ALIASES = {
+    "radio_fijo": "Radio BOTA3 hacia la cabecera (m)",
+    "radio_variable": "Radio BOTA3 desde la cabecera (m)",
+}
 
 
 def _layer(name, geometry_type, crs, fields, rows, symbol, *, editable=False):
@@ -329,10 +333,10 @@ def _layer(name, geometry_type, crs, fields, rows, symbol, *, editable=False):
     if not provider.addAttributes([QgsField(field, kind) for field, kind in fields]):
         raise ValueError(tr("No se pudieron crear los campos de {name}.", name=name))
     layer.updateFields()
-    if language() == "pt_BR":
-        for index, (field_name, _) in enumerate(fields):
-            if field_name in FIELD_ALIASES:
-                layer.setFieldAlias(index, FIELD_ALIASES[field_name])
+    aliases = FIELD_ALIASES if language() == "pt_BR" else SPANISH_FIELD_ALIASES
+    for index, (field_name, _) in enumerate(fields):
+        if field_name in aliases:
+            layer.setFieldAlias(index, aliases[field_name])
     features = []
     for geometry, attributes in rows:
         feature = QgsFeature(layer.fields())
@@ -449,6 +453,7 @@ def publish(result, machine, mode, crs):
                 maneuver.departure_fillet, maneuver.arrival_fillet,
                 coverage.percent if coverage else None, coverage.gap_area if coverage else None,
                 maneuver.departure_straight, maneuver.arrival_straight, maneuver.headland_shift,
+                maneuver.departure_clearance, maneuver.arrival_clearance,
                 *left_right, *actual_sides,
                 maneuver.from_trim if loop else None, loop.radius if loop else None,
                 tr("Sobre la cabecera" if maneuver.loop_on_headland else "Final de las pasadas") if loop else None,
@@ -473,6 +478,7 @@ def publish(result, machine, mode, crs):
                 ("concord_salida_m", NUMBER), ("concord_entrada_m", NUMBER),
                 ("cobertura_pct", NUMBER), ("hueco_m2", NUMBER),
                 ("recta_salida_m", NUMBER), ("recta_entrada_m", NUMBER), ("ajuste_cabecera_m", NUMBER),
+                ("seguridad_salida_m", NUMBER), ("seguridad_entrada_m", NUMBER),
                 ("izq_pedida_m", NUMBER), ("der_pedida_m", NUMBER), ("izq_lograda_m", NUMBER),
                 ("der_lograda_m", NUMBER), ("recorte_a_m", NUMBER), ("radio_central_m", NUMBER),
                 ("ubicacion_lazo", TEXT), ("referencia_abertura", TEXT), ("recorte_entrada_m", NUMBER),

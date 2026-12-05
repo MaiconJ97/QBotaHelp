@@ -827,6 +827,8 @@ class Panel(QDockWidget):
                 error.show()
                 return
             message = tr("Empalme añadido a {layer}.", layer=layer.name())
+            if connection.guide_clearance is not None and connection.guide_clearance > settings.guide_clearance:
+                message += " " + tr("Seguridad de la línea guía aplicada: {margin:.3f} m.", margin=connection.guide_clearance)
             if missing:
                 message += " " + tr("Cobertura pendiente: {area:.2f} m².", area=missing)
             self.status.setText(message)

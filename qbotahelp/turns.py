@@ -59,6 +59,7 @@ class Connection:
     fillet_radius: float | None = None
     straight: float = 0.0
     anchor_shift: float = 0.0
+    guide_clearance: float | None = None
 
 
 def _offset_hit(a, b, offset_a, offset_b):
@@ -271,4 +272,4 @@ def bota_connections(headland, station, guide, radius, fillet_radius, width, spa
                     path = join_points(turn.points(spacing, minimum_spacing=minimum_spacing), bridge, fillet_points)
                     yield Connection(along, guide_station, path, length, radius,
                                      (-straight, center_distance_to_joint, -externality), fillet_radius,
-                                     straight=straight, anchor_shift=anchor_shift)
+                                     straight=straight, anchor_shift=anchor_shift, guide_clearance=guide_clearance)

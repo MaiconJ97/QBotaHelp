@@ -156,6 +156,14 @@ class PluginTest(unittest.TestCase):
         return {layer.name(): layer for layer in self.project.mapLayers().values()
                 if layer.customProperty("iturn/result", False)}
 
+    def test_machine_preferences_preserve_an_opt_in_guide_clearance_range(self):
+        self.assertEqual(read_profiles().settings.guide_clearance_max, 0)
+        self.configure(guide_clearance=0.15, guide_clearance_max=0.20)
+        settings = read_profiles().settings
+        self.assertEqual((settings.guide_clearance, settings.guide_clearance_max), (0.15, 0.20))
+        self.assertEqual(tuple(round(margin, 2) for margin in settings.extra_guide_clearances()),
+                         (0.16, 0.17, 0.18, 0.19, 0.20))
+
     def test_generic_layer_picks_separate_passes_even_after_rename(self):
         headers = self.layer("CABECERA", "LineString", "LINESTRING (-20 0,100 0)")
         orientation = self.layer("Trazado norte", "LineString",
@@ -519,7 +527,7 @@ class PluginTest(unittest.TestCase):
         self.click(170, -100)
         self.panel.start_picking("start")
         self.click(74, -148)
-        self.configure(minimum=10, width=30, upper=18)
+        self.configure(minimum=10, width=30)
         flag = next(action for action in self.panel.language_button.menu().actions() if action.data() == "pt_BR")
         flag.trigger()
         visible_labels = []
@@ -547,6 +555,8 @@ class PluginTest(unittest.TestCase):
         self.assertEqual((feature["tipo_salida"], feature["radio_fijo"], feature["concord_salida_m"]),
                          ("BOTA3", 14, 25))
         self.assertEqual((feature["tipo_entrada"], feature["concord_entrada_m"]), ("BOTAFILLET", 12))
+        self.assertEqual(feature["seguridad_salida_m"], self.panel.settings.guide_clearance)
+        self.assertIsNone(feature["seguridad_entrada_m"])
         self.assertEqual(self.panel.settings.minimum, 10)
 
     def test_machine_profiles_keep_distinct_settings_and_generate_with_the_active_profile(self):
@@ -559,7 +569,7 @@ class PluginTest(unittest.TestCase):
                 dialog.new_button.click()
             dialog.fields["minimum"].setValue(12)
             dialog.fields["width"].setValue(28)
-            dialog.fields["upper"].setValue(22)
+            dialog.fields["fixed"].setValue(22)
             dialog.fillet_bands.table.cellWidget(1, 2).setValue(18)
             dialog.machine_combo.setCurrentText(DEFAULT_MACHINE)
             dialog.accept()
@@ -571,7 +581,7 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(saved.settings.fillet_bands[1], FilletBand(90, 120, 16))
         self.assertEqual(saved.settings.width, 36.578)
         second = saved.machines["Pulverizadora"]
-        self.assertEqual((second.minimum, second.width, second.upper), (12, 28, 22))
+        self.assertEqual((second.minimum, second.width, second.fixed), (12, 28, 22))
         self.assertEqual(second.fillet_bands[1], FilletBand(90, 120, 18))
 
         headers = self.layer("Cabecera", "LineString", "LINESTRING (-100 0,200 0)")
@@ -625,14 +635,16 @@ class PluginTest(unittest.TestCase):
                 preset.validate(forced_bota=True)
                 self.assertEqual((preset.minimum, preset.width, preset.guide_clearance), (10, width, 0.150))
                 self.assertEqual((preset.minimum_vertex_spacing, preset.vertex_spacing), (minimum_spacing, 1.5))
-                self.assertEqual((preset.fixed, preset.lower, preset.upper), (10, 10, 18))
+                self.assertEqual(preset.fixed, 10)
                 self.assertEqual((preset.fillet_min, preset.fillet_max), (10, 60))
 
     def test_upgrade_adds_presets_without_replacing_existing_profiles(self):
         settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)
         settings.setValue(
             "iturn/machines",
-            '{"active":"Tractor","machines":{"Tractor":{"minimum":12},"PV CaseIH 30M":{"width":32}}}',
+            '{"active":"Tractor","machines":{'
+            '"Tractor":{"minimum":12,"fixed":13,"lower":15,"upper":25,"fillet_min":20,"fillet_max":45},'
+            '"PV CaseIH 30M":{"width":32,"concordance_radius":25}}}',
         )
         settings.sync()
 
@@ -640,7 +652,11 @@ class PluginTest(unittest.TestCase):
 
         self.assertEqual(profiles.active, "Tractor")
         self.assertEqual(profiles.settings.minimum, 12)
+        self.assertEqual((profiles.settings.fixed, profiles.settings.fillet_min, profiles.settings.fillet_max),
+                         (13, 20, 45))
         self.assertEqual(profiles.machines["PV CaseIH 30M"].width, 32)
+        self.assertEqual((profiles.machines["PV CaseIH 30M"].fillet_min, profiles.machines["PV CaseIH 30M"].fillet_max),
+                         (25, 25))
         self.assertIn("PV John Deere 36,576M", profiles.machines)
         remaining = {name: preset for name, preset in profiles.machines.items() if name != "PV John Deere 36,576M"}
         save_profiles(MachineProfiles(profiles.active, remaining))
@@ -698,7 +714,7 @@ class PluginTest(unittest.TestCase):
 
         self.panel.mode.setCurrentIndex(self.panel.mode.findData("BOTA"))
         self.assertEqual(self.panel.mode.currentText(), "BOTA · Buscar cobertura total")
-        self.configure(width=36.578, upper=20)
+        self.configure(width=36.578)
         self.panel.start_picking("target")
         self.click(0, -26)
         self.assertIsNotNone(self.panel.target, self.panel.status.text())

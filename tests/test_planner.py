@@ -47,7 +47,7 @@ class PlannerTest(unittest.TestCase):
         self.top = ("top", line((-100, 0), (200, 0)))
         self.bottom = ("bottom", line((-100, -150), (200, -150)))
         self.simple = Settings("Simple", 10, 1)
-        self.bota = Settings("BOTA", 10, 1, 36.578, 10, 10, 30, 30)
+        self.bota = Settings("BOTA", 10, 1, width=36.578, fixed=10, fillet_min=30)
 
     def test_passage_patterns_keep_every_position(self):
         self.assertEqual(passage_order(10, "blocks"), (0, 2, 4, 1, 3, 5, 7, 9, 6, 8))
@@ -477,6 +477,16 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual((points[0], points[-1]), (Point(-100, 0), Point(0, -150)))
         self.assertGreaterEqual(missing, 0)
 
+    def test_manual_bota3_uses_both_machine_radii_in_each_direction(self):
+        settings = replace(self.bota, fixed=14, fillet_min=30)
+        guide = (self.top[1], Point(-80, 0), self.a, Point(0, -45))
+        toward, first, _, _ = manual_connection(*guide, settings, JunctionOverride("bota3"), True)
+        away, second, _, _ = manual_connection(*guide, settings, JunctionOverride("bota3"), False)
+
+        self.assertEqual(toward, tuple(reversed(away)))
+        for turn in (first, second):
+            self.assertEqual((turn.bota_radius, turn.fillet_radius), (14, 30))
+
     def test_manual_bota3_uses_the_machine_vertex_spacing(self):
         settings = replace(self.bota, width=30, guide_clearance=0.150, vertex_spacing=1.5, minimum_vertex_spacing=1)
 
@@ -552,7 +562,7 @@ class PlannerTest(unittest.TestCase):
         passages = [Passage("1", self.a, True), Passage("2", self.b)]
         simple = generate(passages, [self.top], self.simple).maneuvers[0]
         with patch("qbotahelp.planner.bota_connections", wraps=bota_connections) as dislocated:
-            result = generate(passages, [self.top], self.bota, target)
+            result = generate(passages, [self.top], replace(self.bota, guide_clearance_max=0.25), target)
         dislocated.assert_not_called()
         self.assertEqual(result.percent, 100)
         self.assertEqual(result.maneuvers[0].bota_count, 0)
@@ -572,7 +582,7 @@ class PlannerTest(unittest.TestCase):
         last = line((120, 0), (45, -150))
         passages = [Passage("1", first, False), Passage("2", last, False)]
         target = rectangle(128.13, -15.18, 128.49, -14.82)
-        settings = Settings("BOTA", 10, 1, 30, 10, 10, 25, 30)
+        settings = Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=30)
         with patch("qbotahelp.planner.bota_connections", wraps=bota_connections) as dislocated:
             result = generate(passages, [header], settings, target)
 
@@ -583,6 +593,7 @@ class PlannerTest(unittest.TestCase):
         self.assertEqual(result.turn_coverage[0].percent, 100)
         self.assertTrue(dislocated.called)
         self.assertEqual({call.args[2].points[0] for call in dislocated.call_args_list}, {Point(120, 0)})
+        self.assertEqual({call.args[3] for call in dislocated.call_args_list}, {settings.fixed})
 
     def test_bota_to_headland_uses_the_fixed_radius_when_needed(self):
         header = ("head", line((-200, 0), (340, 0)))
@@ -590,9 +601,59 @@ class PlannerTest(unittest.TestCase):
         last = line((120, 0), (195, -150))
         passages = [Passage("1", first, False), Passage("2", last, False)]
         target = rectangle(-7.92, -17.92, -7.56, -17.56)
-        result = generate(passages, [header], Settings("BOTA", 10, 1, 30, 10, 10, 25, 30), target)
+        result = generate(passages, [header], Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=30), target)
 
         self.assertEqual(result.maneuvers[0].fixed_radius, 10)
+
+    def test_bota_range_closes_a_gap_at_the_first_working_margin(self):
+        header = ("head", line((-200, 0), (340, 0)))
+        passages = (
+            Passage("1", line((75, -150), (0, 0)), False),
+            Passage("2", line((120, 0), (195, -150)), False),
+        )
+        target = rectangle(-7.92, -17.92, -7.56, -17.56)
+        settings = Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=30, guide_clearance=0.15)
+
+        def available_at_margin(*args, **kwargs):
+            if kwargs["guide_clearance"] >= 0.18:
+                yield from bota_connections(*args, **kwargs)
+
+        with patch("qbotahelp.planner.bota_connections", side_effect=available_at_margin) as connections:
+            nominal = generate(passages, (header,), settings, target)
+            self.assertGreater(nominal.remaining_area, 0)
+            connections.reset_mock()
+            recovered = generate(passages, (header,), replace(settings, guide_clearance_max=0.20), target)
+
+        turn, = recovered.maneuvers
+        self.assertEqual((turn.fixed_radius, turn.departure_fillet), (10, 30))
+        self.assertAlmostEqual(turn.departure_clearance, 0.18)
+        self.assertIsNone(turn.arrival_clearance)
+        self.assertEqual(recovered.remaining_area, 0)
+        self.assertAlmostEqual(max(call.kwargs["guide_clearance"] for call in connections.call_args_list), 0.18)
+
+    def test_bota_range_recovers_a_pending_forced_turn_within_the_limit(self):
+        header = ("head", line((-200, 0), (340, 0)))
+        passages = (
+            Passage("1", line((75, -150), (0, 0)), False),
+            Passage("2", line((120, 0), (195, -150)), False),
+        )
+        target = rectangle(-7.92, -17.92, -7.56, -17.56)
+        settings = Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=30, guide_clearance=0.15)
+        overrides = {0: TurnOverride(departure=JunctionOverride("bota3", 30, 10))}
+
+        def available_at_margin(*args, **kwargs):
+            if kwargs["guide_clearance"] >= 0.20:
+                yield from bota_connections(*args, **kwargs)
+
+        with patch("qbotahelp.planner.bota_connections", side_effect=available_at_margin):
+            limited = generate(passages, (header,), replace(settings, guide_clearance_max=0.19),
+                               target, overrides=overrides)
+            recovered = generate(passages, (header,), replace(settings, guide_clearance_max=0.20),
+                                 target, overrides=overrides)
+
+        self.assertIsNone(limited.maneuvers[0])
+        self.assertEqual(recovered.maneuvers[0].departure_clearance, 0.20)
+        self.assertEqual(recovered.remaining_area, 0)
 
     def test_bota_can_shift_an_anchor_to_leave_room_for_the_headland_arc(self):
         # Local geometry from the 1 → 2 transition at PulverizacaoFinal.
@@ -602,7 +663,7 @@ class PlannerTest(unittest.TestCase):
         )
         before = line((0, 0), (-3.610808, -0.843878), (-59.803301, -1.88232), (-79.438555, 0.545934)).reverse()
         after = line((-117.723043, 28.344236), (-178.641497, -19.789359))
-        settings = Settings("BOTA", 10, 0.15, 30, 10, 10, 18, 60, 60, 0.7)
+        settings = Settings("BOTA", 10, 0.15, width=30, fixed=10, fillet_min=60, vertex_spacing=0.7)
         passages = (Passage("1", before, False), Passage("2", after, False))
 
         heads = Headlands([("cabecera", header)])
@@ -625,7 +686,7 @@ class PlannerTest(unittest.TestCase):
         last = line((120, 0), (195, -150))
         passages = [Passage("1", first, False), Passage("2", last, False)]
         target = rectangle(-7.92, -17.92, -7.56, -17.56)
-        settings = Settings("BOTA", 10, 1, 30, 10, 10, 25, 20, 60)
+        settings = Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=20, fillet_max=60)
         with patch("qbotahelp.planner.bota_connections", wraps=bota_connections) as dislocated:
             result = generate(passages, [header], settings, target)
 
@@ -641,7 +702,7 @@ class PlannerTest(unittest.TestCase):
             Passage("2", line((120, 0), (195, -150)), False),
         )
         target = rectangle(-7.92, -17.92, -7.56, -17.56)
-        settings = Settings("BOTA", 10, 1, 30, 10, 10, 25, 59.5, 60)
+        settings = Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=59.5, fillet_max=60)
 
         def bounded_straight(headland, station, guide, radius, fillet, width, spacing, **kwargs):
             maximum = 7.5 if fillet == 60 else 10
@@ -667,7 +728,7 @@ class PlannerTest(unittest.TestCase):
         last = line((120, 0), (195, -150))
         passages = [Passage("1", first, False), Passage("2", last, False)]
         target = rectangle(-7.92, -17.92, -7.56, -17.56)
-        settings = Settings("BOTA", 10, 1, 30, 10, 10, 25, 30, 31)
+        settings = Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=30, fillet_max=31)
 
         def bounded_concordance(headland, station, guide, radius, fillet, width, spacing, **kwargs):
             if fillet == 30:
@@ -682,7 +743,7 @@ class PlannerTest(unittest.TestCase):
 
     def test_bota_validates_the_concordance_limits(self):
         with self.assertRaisesRegex(ValueError, "máximo de concordancia"):
-            Settings("BOTA", 10, 1, 30, 10, 10, 25, 35, 30).validate()
+            Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=35, fillet_max=30).validate()
 
     def test_botafillet_uses_the_angle_of_each_retained_arm(self):
         slanted = line((80, 0), (110, -30 * math.sqrt(3)))
@@ -712,7 +773,7 @@ class PlannerTest(unittest.TestCase):
         first = line((75, -150), (0, 0))
         last = line((120, 0), (195, -150))
         passages = [Passage("1", first, False), Passage("2", last, False)]
-        settings = Settings("Simple", 10, 1, 30, 10, 10, 18, 30, vertex_spacing=0.75)
+        settings = Settings("Simple", 10, 1, width=30, fixed=10, fillet_min=30, vertex_spacing=0.75)
         adjustment = TurnOverride(JunctionOverride("bota3", 25, 14), JunctionOverride("fillet", 12))
         result = generate(passages, [header], settings, overrides={0: adjustment})
         turn = result.maneuvers[0]
@@ -725,7 +786,7 @@ class PlannerTest(unittest.TestCase):
         header = ("head", line((-200, 0), (340, 0)))
         passages = (Passage("1", line((75, -150), (0, 0)), False),
                     Passage("2", line((120, 0), (195, -150)), False))
-        settings = Settings("BOTA", 10, 1, 30, 10, 10, 25, 10, 60)
+        settings = Settings("BOTA", 10, 1, width=30, fixed=10, fillet_min=10, fillet_max=60)
         overrides = {0: TurnOverride(JunctionOverride(automatic_radius=14))}
         target = rectangle(-7.92, -17.92, -7.56, -17.56)
 
@@ -771,7 +832,7 @@ class PlannerTest(unittest.TestCase):
         far = line((120, 0), (120, -150))
         passages = [Passage("1", self.a, True), Passage("2", far)]
         simple = generate(passages, [header], self.simple).maneuvers[0]
-        result = generate(passages, [header], Settings("BOTA", 10, 1, 20, 10, 10, 25, 30))
+        result = generate(passages, [header], Settings("BOTA", 10, 1, width=20, fixed=10, fillet_min=30))
 
         self.assertEqual(result.maneuvers[0].points, simple.points)
         self.assertEqual(result.maneuvers[0].bota_count, 0)

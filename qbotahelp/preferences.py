@@ -75,12 +75,14 @@ class PreferencesDialog(QDialog):
         self._field(shared, "Tolerancia de conexión (m)", "tolerance")
 
         bota = self._form("BOTA3")
-        self._field(bota, "Radio fijo hacia la cabecera (m)", "fixed", required=True)
-        self._field(bota, "Radio mínimo desde la cabecera (m)", "lower", required=True)
-        self._field(bota, "Radio máximo desde la cabecera (m)", "upper", required=True)
+        self._field(bota, "Radio de giro de la máquina (m)", "fixed", required=True)
         self._field(bota, "Concordancia mínima (m)", "fillet_min")
         self._field(bota, "Concordancia máxima (m)", "fillet_max")
-        self._field(bota, "Seguridad de la línea guía (m)", "guide_clearance").setSingleStep(0.05)
+        self._field(bota, "Seguridad de la línea guía (m)", "guide_clearance").setSingleStep(0.01)
+        clearance_max = self._field(bota, "Seguridad máxima de la línea guía (m)", "guide_clearance_max")
+        clearance_max.setSingleStep(0.01)
+        clearance_max.setSpecialValueText(tr("Sin rango"))
+        clearance_max.setToolTip(tr("BOTA3 prueba márgenes mayores si queda un giro pendiente o un hueco de cobertura."))
         minimum_spacing = self._field(bota, "Distancia mín. entre vértices (m)", "minimum_vertex_spacing")
         minimum_spacing.setSingleStep(0.1)
         minimum_spacing.setToolTip(tr("Se aplica al arco, la recta y la concordancia de BOTA3 cuando cabe entre tangencias."))
@@ -116,7 +118,7 @@ class PreferencesDialog(QDialog):
         return field
 
     def _minimum_changed(self, minimum):
-        for name in ("fixed", "lower", "upper", "fillet_min", "fillet_max"):
+        for name in ("fixed", "fillet_min", "fillet_max"):
             field = self.fields[name]
             if field.value() < minimum:
                 field.setValue(minimum)
@@ -134,6 +136,10 @@ class PreferencesDialog(QDialog):
         if values["minimum_vertex_spacing"] > values["vertex_spacing"]:
             self.tabs.setCurrentIndex(1)
             self._show_error(tr("La distancia mínima entre vértices de BOTA3 debe ser igual o menor que la máxima."))
+            return False
+        if 0 < values["guide_clearance_max"] < values["guide_clearance"]:
+            self.tabs.setCurrentIndex(1)
+            self._show_error(tr("La seguridad máxima debe ser igual o mayor que la inicial, o cero para desactivar el rango."))
             return False
         self.machines[self.active] = replace(self.machines[self.active], fillet_bands=bands, **values)
         self.error.hide()

@@ -7,4 +7,5 @@ author=Maicon Marcarini
 email=
 about=Adapta BOTAFILLET y BOTA3 de BotaHelp a QGIS. Genera recorridos agrícolas editables con giros simples, BOTA o en lazo y muestra los huecos de cobertura en modo BOTA.
 category=Vector
+icon=icon.png
 experimental=True

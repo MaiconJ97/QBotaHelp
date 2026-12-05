@@ -3,6 +3,7 @@
 from dataclasses import replace
 from functools import partial
 from itertools import pairwise
+from pathlib import Path
 
 from qgis.core import (
     Qgis,
@@ -16,7 +17,7 @@ from qgis.core import (
 )
 from qgis.gui import QgsMapToolIdentify, QgsProjectionSelectionDialog, QgsRubberBand
 from qgis.PyQt.QtCore import QLocale, QSignalBlocker, Qt
-from qgis.PyQt.QtGui import QAction, QColor
+from qgis.PyQt.QtGui import QAction, QColor, QIcon
 from qgis.PyQt.QtWidgets import (
     QAbstractButton,
     QAbstractSpinBox,
@@ -1076,7 +1077,8 @@ class QBotaHelpPlugin:
 
     def initGui(self):
         load_language()
-        self.action = QAction("QBotaHelp", self.iface.mainWindow())
+        icon = QIcon(str(Path(__file__).with_name("icon.png")))
+        self.action = QAction(icon, "QBotaHelp", self.iface.mainWindow())
         self.action.triggered.connect(self.open)
         self.iface.addPluginToVectorMenu("QBotaHelp", self.action)
         self.iface.addToolBarIcon(self.action)

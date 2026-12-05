@@ -2,7 +2,7 @@
 
 Español | [English](README.en.md) | [Português (Brasil)](README.pt-BR.md)
 
-QBotaHelp es la adaptación a QGIS de BotaHelp, el proyecto de Maicon Marcarini para AutoCAD y Civil 3D. [Repositorio original de BotaHelp en GitHub](https://github.com/MaiconJ97/BotaHelp)
+QBotaHelp es la adaptación a QGIS de BotaHelp, un proyecto para AutoCAD y Civil 3D. [Repositorio original de BotaHelp en GitHub](https://github.com/MaiconJ97/BotaHelp)
 
 Marca las pasadas y las cabeceras en el mapa. QBotaHelp genera un recorrido editable para la máquina y, en modo BOTA, calcula la cobertura alrededor de los giros.
 

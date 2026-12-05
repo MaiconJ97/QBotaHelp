@@ -2,7 +2,7 @@
 
 [Español](README.md) | English | [Português (Brasil)](README.pt-BR.md)
 
-QBotaHelp brings BotaHelp, Maicon Marcarini's project for AutoCAD and Civil 3D, to QGIS. [Original BotaHelp repository on GitHub](https://github.com/MaiconJ97/BotaHelp)
+QBotaHelp brings BotaHelp, a project for AutoCAD and Civil 3D, to QGIS. [Original BotaHelp repository on GitHub](https://github.com/MaiconJ97/BotaHelp)
 
 Mark the field passes and headlands on the map. QBotaHelp draws an editable route for the machine. In BOTA mode, it also checks coverage around turns.
 

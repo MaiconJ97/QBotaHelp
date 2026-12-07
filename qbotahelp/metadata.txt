@@ -1,11 +1,14 @@
 [general]
 name=QBotaHelp
-description=Plan agricultural machinery routes in QGIS, generate headland turns, and identify coverage gaps.
-version=0.2.34
+description=Plan routes for agricultural machinery and generate headland turns between field passes.
+version=0.2.35
 qgisMinimumVersion=4.2
 author=Maicon Marcarini
 email=maicon_jhoniml@outlook.com
-about=Select field passes and headlands to generate an editable route with simple, BOTA or loop turns. The plugin adapts the BOTAFILLET and BOTA3 methods from BotaHelp. BOTA mode maps coverage gaps near turns.
+about=Select field passes and headlands to generate an editable route. Choose one of three turn modes.
+    Simple follows the headland and joins the passes with tangent curves.
+    BOTA tries alternative turns to improve coverage near the headland.
+    Loop (Lazo) joins two passes with an outward loop and adjustable entry and exit openings.
 homepage=https://github.com/MaiconJ97/QBotaHelp/blob/main/README.en.md
 tracker=https://github.com/MaiconJ97/QBotaHelp/issues
 repository=https://github.com/MaiconJ97/QBotaHelp

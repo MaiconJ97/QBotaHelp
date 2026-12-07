@@ -14,17 +14,11 @@ Mark the field passes and headlands on the map. QBotaHelp draws an editable rout
 | **BOTA · Buscar cobertura total** (Aim for full coverage) | Aims to cover the entire turn area. It tries BOTAFILLET first, uses BOTA3 when needed, and reports any remaining gaps. |
 | **Lazo** (Loop) | Offsets the turn to one side and joins the passes tangentially. With **Sobre la cabecera** (On the headland), it places the circle first and fits each connection separately. You can set the headland entry and exit openings or start at the ends of the passes. |
 
-**QBotaHelp manual** connects one pass to a headland using BOTAFILLET or BOTA3. Under **Preferencias** (Preferences), you can save separate machine profiles with their radii, working widths, and maximum spacing between vertices.
+**QBotaHelp manual** connects one pass to a headland using BOTAFILLET or BOTA3.
 
 ### Included machine profiles
 
-| Profile | Working width | Shared minimum vertex spacing |
-| --- | --- | --- |
-| PV John Deere 36,576M | 36.567 m | 0.5 m |
-| PV John Deere 30M | 30 m | 0.5 m |
-| PV CaseIH 30M | 30 m | 0.8 m |
-
-All three profiles have a minimum turning radius of 10 m. BOTA3 uses a 10 m main arc, 0.150 m of guide line clearance, and fillet radii from 10 to 30 m. The shared maximum vertex spacing is 1.5 m. Working width is the only difference between the two John Deere profiles.
+QBotaHelp includes machine profiles with preset parameters. Under **Preferencias → Configurar parámetros**, you can adjust turning radii, working widths, and vertex spacing or create your own profiles.
 
 ## Installation
 

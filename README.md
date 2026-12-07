@@ -14,17 +14,11 @@ Marca las pasadas y las cabeceras en el mapa. QBotaHelp genera un recorrido edit
 | **BOTA · Buscar cobertura total** | Busca cubrir el 100 % de la zona de cada giro. Prueba BOTAFILLET primero y recurre a BOTA3 si hace falta. El resultado muestra los huecos que quedan. |
 | **Lazo** | Desplaza el giro hacia un lado y lo empalma por tangencia con las pasadas. En **Sobre la cabecera**, coloca el círculo primero y busca por separado cada empalme. Puedes ajustar las aberturas al entrar y al salir de la cabecera, o partir de los extremos de las pasadas. |
 
-**QBotaHelp manual** conecta una sola pasada con la cabecera mediante BOTAFILLET o BOTA3. En **Preferencias** puedes guardar varios perfiles con los radios, el ancho de trabajo y la distancia máxima entre vértices de cada máquina.
+**QBotaHelp manual** conecta una sola pasada con la cabecera mediante BOTAFILLET o BOTA3.
 
 ### Perfiles incluidos
 
-| Perfil | Ancho de trabajo | Distancia mínima compartida entre vértices |
-| --- | --- | --- |
-| PV John Deere 36,576M | 36,567 m | 0,5 m |
-| PV John Deere 30M | 30 m | 0,5 m |
-| PV CaseIH 30M | 30 m | 0,8 m |
-
-Los tres perfiles tienen un radio mínimo de giro de 10 m. BOTA3 usa un arco principal de 10 m, un margen de 0,150 m en la línea guía y radios de concordancia de 10 a 30 m. El máximo compartido entre vértices es de 1,5 m. Los dos perfiles John Deere solo difieren en el ancho de trabajo.
+QBotaHelp incluye perfiles de máquina con parámetros precargados. En **Preferencias → Configurar parámetros** puedes ajustar los radios, el ancho de trabajo y la distancia entre vértices, o crear tus propios perfiles.
 
 ## Instalación
 

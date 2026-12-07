@@ -1,7 +1,7 @@
 [general]
 name=QBotaHelp
 description=Plan routes for agricultural machinery and generate headland turns between field passes.
-version=0.2.35
+version=0.2.36
 qgisMinimumVersion=4.2
 author=Maicon Marcarini
 email=maicon_jhoniml@outlook.com
@@ -14,4 +14,5 @@ tracker=https://github.com/MaiconJ97/QBotaHelp/issues
 repository=https://github.com/MaiconJ97/QBotaHelp
 category=Vector
 icon=icon.png
-experimental=True
+experimental=False
+changelog=0.2.36 - First stable release for the QGIS Plugin Repository.

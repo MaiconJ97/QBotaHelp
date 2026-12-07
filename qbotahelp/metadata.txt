@@ -1,11 +1,14 @@
 [general]
 name=QBotaHelp
-description=Complemento de QGIS basado en BotaHelp para planificar pasadas, maniobras en cabeceras y cobertura agrícola.
-version=0.2.33
+description=Plan agricultural machinery routes in QGIS, generate headland turns, and identify coverage gaps.
+version=0.2.34
 qgisMinimumVersion=4.2
 author=Maicon Marcarini
-email=
-about=Adapta BOTAFILLET y BOTA3 de BotaHelp a QGIS. Genera recorridos agrícolas editables con giros simples, BOTA o en lazo y muestra los huecos de cobertura en modo BOTA.
+email=maicon_jhoniml@outlook.com
+about=Select field passes and headlands to generate an editable route with simple, BOTA or loop turns. The plugin adapts the BOTAFILLET and BOTA3 methods from BotaHelp. BOTA mode maps coverage gaps near turns.
+homepage=https://github.com/MaiconJ97/QBotaHelp/blob/main/README.en.md
+tracker=https://github.com/MaiconJ97/QBotaHelp/issues
+repository=https://github.com/MaiconJ97/QBotaHelp
 category=Vector
 icon=icon.png
 experimental=True

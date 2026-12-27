@@ -22,6 +22,8 @@ from math import (
 EPS = 1e-7
 DEFAULT_VERTEX_SPACING = 0.5
 ARC_TOLERANCE = 0.01
+# Lateral deviation allowed when vertex verification resamples a headland run.
+MERGE_TOLERANCE = 0.05
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,11 +189,20 @@ class Arc:
 
 @dataclass(frozen=True, slots=True)
 class VertexArc:
-    """An analytic arc with an optional spacing limit and source headland section."""
+    """An analytic arc with an optional spacing limit and source headland section.
+
+    ``slack`` is the lateral deviation still available at a headland corner, up to
+    MERGE_TOLERANCE. A corner with slack does not need vertices at its tangencies.
+    """
 
     arc: Arc
     maximum: float = 0.0
     reference: tuple = ()
+    slack: float = 0.0
+
+    @property
+    def mergeable(self):
+        return self.slack > 0
 
     def reverse(self):
         arc = self.arc
@@ -258,6 +269,151 @@ def adjust_vertices(points, spec, minimum, maximum):
     return arc.sample(arc.steps_for_chord(maximum))
 
 
+def vertex_groups(points, arcs):
+    """Split a path at the contacts that must remain vertices.
+
+    Each group is a list of ``(points, spec)`` spans. Mergeable headland corners
+    share a group with the straight runs that touch them.
+    """
+    groups = []
+    joins = False
+    for section, spec in vertex_spans(points, arcs):
+        if spec is not None:
+            if spec.mergeable and joins:
+                groups[-1].append((section, spec))
+            else:
+                groups.append([(section, spec)])
+            joins = spec.mergeable
+            continue
+        for run in straight_runs(section):
+            if joins:
+                groups[-1].append((run, None))
+            else:
+                groups.append([(run, None)])
+            joins = False
+        joins = True
+    return groups
+
+
+def _move_contact(group, point, *, first):
+    index = 0 if first else -1
+    points, spec = group[index]
+    points = (point, *points[1:]) if first else (*points[:-1], point)
+    if spec is not None:
+        spec = replace(spec, arc=replace(spec.arc, **{"start" if first else "end": point}))
+    group[index] = points, spec
+
+
+def collapse_contacts(groups):
+    """Fuse the ends of groups shorter than ARC_TOLERANCE, keeping both path endpoints."""
+    result = []
+    pending = None
+    for group in groups:
+        group = list(group)
+        if pending is not None:
+            _move_contact(group, pending, first=True)
+            pending = None
+        start, end = group[0][0][0], group[-1][0][-1]
+        length = sum((b - a).norm() for points, _ in group for a, b in pairwise(points))
+        if length >= ARC_TOLERANCE:
+            result.append(group)
+        elif result:
+            before, spec = result[-1][-1][1], group[0][1]
+            if before and spec and before.arc.center == spec.arc.center:
+                # Two pieces of one circle meet at a headland contact.
+                pending = start
+            else:
+                _move_contact(result[-1], end, first=False)
+        else:
+            pending = start
+    return result if pending is None else groups
+
+
+def merge_vertices(group, minimum, maximum):
+    """Resample straight runs and mergeable corners as one path between fixed ends.
+
+    New vertices lie on the solved path. Each chord stays within MERGE_TOLERANCE of
+    it, or within the smallest slack of the corners it spans. That limit and the
+    maximum take priority over the minimum.
+    """
+    points = join_points(*(section for section, _ in group))
+    if all(minimum - EPS <= (end - start).norm() <= maximum + EPS for start, end in pairwise(points)):
+        return points
+    stations = [0.0]
+    for section, spec in group:
+        length = spec.arc.radius * spec.arc.sweep if spec else (section[-1] - section[0]).norm()
+        stations.append(stations[-1] + length)
+    total = stations[-1]
+
+    def locate(station):
+        index = max(0, min(bisect_right(stations, station) - 1, len(group) - 1))
+        section, spec = group[index]
+        offset = station - stations[index]
+        if spec is None:
+            return section[0] + (section[-1] - section[0]) * (offset / (stations[index + 1] - stations[index]))
+        arc = spec.arc
+        radial = arc.start - arc.center
+        angle = arc.direction * offset / arc.radius
+        return arc.center + radial * cos(angle) + radial.left() * sin(angle)
+
+    def fits(start, end):
+        first = max(0, bisect_right(stations, start) - 1)
+        last = min(len(group), bisect_left(stations, end))
+        origin = locate(start)
+        chord = locate(end) - origin
+        length = chord.norm()
+        if length > maximum + EPS:
+            return False
+        if last - first == 1 and group[first][1] is None:
+            return True
+        normal = chord.left() * (1 / length)
+        checks = [locate(station) for station in stations[first + 1:last]]
+        for index in range(first, last):
+            spec = group[index][1]
+            if spec is None:
+                continue
+            # The farthest interior point of an arc has a tangent parallel to the chord.
+            for side in (-1, 1):
+                point = spec.arc.center + normal * (side * spec.arc.radius)
+                station = stations[index] + spec.arc.radius * replace(spec.arc, end=point).sweep
+                if max(start, stations[index]) < station < min(end, stations[index + 1]):
+                    checks.append(point)
+        limit = min((spec.slack for _, spec in group[first:last] if spec), default=MERGE_TOLERANCE)
+        return all(abs((point - origin).dot(normal)) <= limit for point in checks)
+
+    selected = [0.0]
+    while selected[-1] < total - EPS:
+        start = selected[-1]
+        end = min(total, start + maximum)
+        if not fits(start, end):
+            # Corners have at least ARC_TOLERANCE of slack, so a chord this short always fits.
+            low, high = start + min(ARC_TOLERANCE, maximum), end
+            for _ in range(12):
+                middle = (low + high) / 2
+                if fits(start, middle):
+                    low = middle
+                else:
+                    high = middle
+            end = low
+        selected.append(end)
+    selected[-1] = total
+
+    def valid(values):
+        return all(fits(start, end) and (locate(end) - locate(start)).norm() >= minimum - EPS
+                   for start, end in pairwise(values))
+
+    if len(selected) > 2 and not valid(selected[-2:]):
+        # Spread the short remainder over as few preceding chords as possible.
+        for count in range(2, min(len(selected), 25)):
+            start = selected[-1 - count]
+            tails = ([start + (total - start) * i / steps for i in range(steps + 1)] for steps in (count - 1, count))
+            tail = next((values for values in tails if valid(values)), None)
+            if tail is not None:
+                selected[-1 - count:] = tail
+                break
+    return join_points((points[0],), (locate(station) for station in selected[1:-1]), (points[-1],))
+
+
 def join_points(*parts):
     points = []
     for part in parts:
@@ -322,6 +478,12 @@ def _corner_arc(incoming, outgoing, angle, radius):
     return incoming.station + before, outgoing.station + after, Arc(center, radius, start, end, direction)
 
 
+def _headland_corner(arc, angle, tolerance):
+    deviation = arc.radius * (1 - cos(angle / 2))
+    slack = min(MERGE_TOLERANCE, tolerance - deviation)
+    return VertexArc(arc, slack=slack if slack >= ARC_TOLERANCE else 0.0)
+
+
 def _within_distance(path, reference, tolerance):
     distances = [reference.locate(point)[1] for point in path.points]
     for segment, before, after in zip(path.segments, distances, distances[1:]):
@@ -383,7 +545,8 @@ def _grouped_corners(line, corners, radius, tolerance, spacing, arcs):
                 original = Line(reference)
                 if not (_within_distance(rounded, original, limit) and _within_distance(original, rounded, limit)):
                     continue
-            solutions[last + 1] = (end, first, sample, VertexArc(arc, reference=reference))
+            spec = VertexArc(arc, reference=reference) if reference else _headland_corner(arc, turn, tolerance)
+            solutions[last + 1] = (end, first, sample, spec)
     if solutions[-1] is None:
         return None
     sections = [(line.points[-1],)]
@@ -431,7 +594,7 @@ def smooth_headland(points, radius, tolerance, spacing=DEFAULT_VERTEX_SPACING, *
         if start < previous_end - EPS:
             return _grouped_corners(line, corners, radius, tolerance, spacing, arcs)
         sections.append(arc.points(spacing))
-        selected.append(VertexArc(arc))
+        selected.append(_headland_corner(arc, angle, tolerance))
         previous_end = end
     sections.append((line.points[-1],))
     if arcs is not None:

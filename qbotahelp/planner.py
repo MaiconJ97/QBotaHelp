@@ -4,19 +4,23 @@ from dataclasses import dataclass, replace
 from itertools import pairwise, product
 from math import ceil, isfinite
 
-from qgis.core import Qgis, QgsGeometry
+from qgis.core import Qgis, QgsGeometry, QgsPointXY
 
 from .geometry import (
+    ARC_TOLERANCE,
     DEFAULT_VERTEX_SPACING,
     EPS,
+    MERGE_TOLERANCE,
     Line,
     Point,
     VertexArc,
     adjust_vertices,
+    collapse_contacts,
     densify,
     join_points,
+    merge_vertices,
     smooth_headland,
-    straight_runs,
+    vertex_groups,
     vertex_spans,
     within_rounded_headland,
 )
@@ -1226,13 +1230,27 @@ def _vertex_diagnostics(points, arcs, settings, rejected):
     return short + long, tuple(explanations)
 
 
+def _free_arm(arm, path, *, at_start):
+    """Leave out the far end of a passage when the original turn already touches it."""
+    station = 0.0 if at_start else arm.length
+    point = arm.point(station)
+    if path.distance(QgsGeometry.fromPointXY(QgsPointXY(point.x, point.y))) > ARC_TOLERANCE:
+        return arm.points
+    margin = min(10 * MERGE_TOLERANCE, arm.length / 2)
+    return arm.slice(margin, arm.length) if at_start else arm.slice(0.0, arm.length - margin)
+
+
 def _vertex_rejection(choice, revised, lines, settings, boundary):
     path = as_geometry(revised.points)
     if boundary is not None and not _within(path, boundary):
         return "El ajuste sale del límite de circulación"
     origin, destination = lines
     station = origin.length - choice.from_trim
-    arms = (as_geometry(origin.slice(0, station)), as_geometry(destination.slice(choice.to_trim, destination.length)))
+    arms = origin.slice(0, station), destination.slice(choice.to_trim, destination.length)
+    if not choice.loop:
+        original = as_geometry(choice.points)
+        arms = tuple(_free_arm(Line(arm), original, at_start=first) for arm, first in zip(arms, (True, False)))
+    arms = tuple(as_geometry(arm) for arm in arms)
     anchors = choice.points[0], choice.points[-1]
     if (_loop_rejection(path, arms, anchors, None)
             and (choice.loop or not _loop_rejection(as_geometry(choice.points), arms, anchors, None))):
@@ -1240,7 +1258,7 @@ def _vertex_rejection(choice, revised, lines, settings, boundary):
     if choice.loop and choice.loop_on_headland:
         profile = HeadlandProfile(choice.loop_headland, anchors[0], origin.heading(station, True))
         direction = choice.loop.arcs[1].direction
-        crown = join_points(*(points for points, arc in vertex_spans(revised.points, choice.vertex_arcs)
+        crown = join_points(*(points for points, arc in vertex_spans(revised.points, revised.vertex_arcs)
                               if arc and arc.arc.direction == direction))
         overrun, support = profile.overrun(revised.points), profile.overrun(crown)
         if overrun is None or support is None or overrun > EPS or support < -settings.tolerance - EPS:
@@ -1278,22 +1296,33 @@ def _finalize_vertices(choices, lines, settings, regions, boundary, check):
         if choice is None:
             continue
         rejected = ""
-        adjusted = []
-        for points, arc in vertex_spans(choice.points, choice.vertex_arcs):
+        adjusted, arcs = [], []
+        groups = vertex_groups(choice.points, choice.vertex_arcs)
+        if not minimum:
+            groups = [[span] for group in groups for span in group]
+        elif not choice.source_reused:
+            groups = collapse_contacts(groups)
+        for group in groups:
             check()
+            points, arc = group[0]
             maximum = _vertex_maximum(settings, arc)
-            if arc:
+            if minimum and (len(group) > 1 or (arc and arc.mergeable)):
+                section = merge_vertices(group, minimum, maximum)
+                kept = section == join_points(*(span for span, _ in group))
+            else:
                 section = adjust_vertices(points, arc, minimum, maximum)
-                if arc.reference and section != points and not within_rounded_headland(section, arc, settings.tolerance):
+                kept = True
+                if (arc and arc.reference and section != points
+                        and not within_rounded_headland(section, arc, settings.tolerance)):
                     rejected = "El ajuste supera la tolerancia de la cabecera"
                     break
-                adjusted.append(section)
-            else:
-                adjusted.extend(adjust_vertices(run, None, minimum, maximum) for run in straight_runs(points))
+            adjusted.append(section)
+            if kept:
+                arcs.extend(spec for _, spec in group if spec)
         if not rejected:
             points = join_points(*adjusted)
             length = choice.length if choice.loop else sum((end - start).norm() for start, end in pairwise(points))
-            revised = replace(choice, points=points, length=length)
+            revised = replace(choice, points=points, length=length, vertex_arcs=tuple(arcs))
         else:
             revised = published[index]
         if revised.points != published[index].points:

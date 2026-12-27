@@ -6,7 +6,20 @@ from unittest.mock import patch
 
 from qgis.core import Qgis, QgsGeometry
 
-from qbotahelp.geometry import Line, Point, smooth_headland, vertex_spans
+from qbotahelp.geometry import (
+    ARC_TOLERANCE,
+    MERGE_TOLERANCE,
+    Arc,
+    Line,
+    Point,
+    VertexArc,
+    collapse_contacts,
+    join_points,
+    merge_vertices,
+    smooth_headland,
+    vertex_groups,
+    vertex_spans,
+)
 from qbotahelp.headlands import Headlands
 from qbotahelp.patterns import passage_order
 from qbotahelp.planner import (
@@ -17,6 +30,7 @@ from qbotahelp.planner import (
     SourceRange,
     TurnOverride,
     _candidates,
+    _free_arm,
     as_geometry,
     generate,
     manual_connection,
@@ -870,6 +884,66 @@ class PlannerTest(unittest.TestCase):
         self.assertTrue(verified.source_reused)
         self.assertLess(len(verified.points), len(original.points))
         self.assertLess(as_geometry(verified.points).hausdorffDistance(as_geometry(original.points)), 1e-7)
+
+    def test_verification_merges_the_short_corners_of_a_curved_headland(self):
+        # Vertices every 4.4 m with small bends produce rounding arcs under the minimum.
+        for bend in (0.02, -0.03, 0.045):
+            with self.subTest(bend=bend):
+                vertices, heading = [Point(0, 0)], 0.0
+                for index in range(40):
+                    vertices.append(vertices[-1] + Point(math.cos(heading), math.sin(heading)) * 4.4)
+                    heading += bend if index % 5 else -bend
+                arcs = []
+                path = smooth_headland(tuple(vertices), 10, 1, 1.5, arcs=arcs)
+                group, = vertex_groups(path, arcs)
+                merged = merge_vertices(group, 0.5, 1.5)
+                lengths = [(b - a).norm() for a, b in pairwise(merged)]
+                self.assertLess(min((b - a).norm() for a, b in pairwise(path)), 0.5)
+                self.assertGreaterEqual(min(lengths), 0.5 - 1e-6)
+                self.assertLessEqual(max(lengths), 1.5 + 1e-6)
+                self.assertEqual((merged[0], merged[-1]), (path[0], path[-1]))
+                fine = Line(join_points(*(arc.arc.sample(50) if arc else points
+                                          for points, arc in vertex_spans(path, arcs))))
+                self.assertTrue(all(fine.locate(point)[1] <= 1e-4 for point in merged))
+                revised = Line(merged)
+                self.assertTrue(all(revised.locate(point)[1] <= MERGE_TOLERANCE + 1e-6 for point in fine.points))
+
+    def test_corners_without_spare_tolerance_keep_their_tangencies(self):
+        points = (Point(0, 0), Point(5, 0), Point(10, 0.2))
+        for tolerance, slack in ((1, MERGE_TOLERANCE), (0.05, 0.05), (0.01, 0)):
+            arcs = []
+            smooth_headland(points, 10, tolerance, 1.5, arcs=arcs)
+            self.assertEqual([arc.mergeable for arc in arcs], [slack > 0])
+            self.assertAlmostEqual(arcs[0].slack, slack, delta=0.005)
+
+    def test_merged_chords_respect_a_corner_slack_below_the_general_limit(self):
+        points = (Point(0, 0), Point(6, 0), Point(6 + 6 * math.cos(0.3), 6 * math.sin(0.3)))
+        for tolerance in (0.15, 1):
+            arcs = []
+            path = smooth_headland(points, 10, tolerance, 1.5, arcs=arcs)
+            group, = vertex_groups(path, arcs)
+            merged = Line(merge_vertices(group, 2, 4))
+            fine = join_points(*(arc.arc.sample(50) if arc else section for section, arc in vertex_spans(path, arcs)))
+            deviation = max(merged.locate(point)[1] for point in fine)
+            self.assertGreater(deviation, ARC_TOLERANCE)
+            self.assertLessEqual(deviation, arcs[0].slack + 1e-6)
+
+    def test_almost_coincident_contacts_are_fused_without_moving_the_path_ends(self):
+        first = Arc(Point(0, 10), 10, Point(0, 0), Point(10, 10), 1)
+        tiny = replace(first, start=first.end, end=Point(10 * math.cos(0.0001), 10 + 10 * math.sin(0.0001)))
+        arcs = VertexArc(first), VertexArc(tiny)
+        points = join_points(first.points(0.7), tiny.points(0.7), (tiny.end + Point(0, 5),))
+        groups = collapse_contacts(vertex_groups(points, arcs))
+        path = join_points(*(section for group in groups for section, _ in group))
+        self.assertEqual((path[0], path[-1]), (points[0], points[-1]))
+        self.assertGreater(min((b - a).norm() for a, b in pairwise(path)), ARC_TOLERANCE)
+        self.assertEqual(groups[0][0][1].arc.end, first.end)
+
+    def test_verification_accepts_a_passage_end_already_on_the_turn(self):
+        path = as_geometry((Point(-5, 0), Point(5, 0)))
+        arm = Line((Point(0, 0.001), Point(0, 40)))
+        self.assertEqual(_free_arm(arm, path, at_start=True)[0].y, 0.001 + 10 * MERGE_TOLERANCE)
+        self.assertEqual(_free_arm(arm, path, at_start=False), arm.points)
 
     def test_verification_keeps_the_lazo_contact_and_arc_endpoints(self):
         passages = Passage("1", self.a, True), Passage("2", line((8, 0), (8, -150)))

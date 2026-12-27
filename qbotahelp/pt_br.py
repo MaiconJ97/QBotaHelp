@@ -1,6 +1,51 @@
 """Brazilian Portuguese translations of QBotaHelp's Spanish interface."""
 
 TRANSLATIONS = {
+    # Parameter diagrams
+    "Ayuda de parámetros": "Ajuda dos parâmetros",
+    "Esquema de parámetros": "Esquema dos parâmetros",
+    "Esquema de parámetros · {tab}": "Esquema dos parâmetros · {tab}",
+    "Esquema fuera de escala. Las distancias se miden en metros.":
+        "Esquema fora de escala. As distâncias são medidas em metros.",
+    "Cerrar": "Fechar",
+    "Pasada": "Passada",
+    "Pasada de salida": "Passada de saída",
+    "Pasada de entrada": "Passada de entrada",
+    "Cabecera": "Cabeceira",
+    "Desfase de la línea guía": "Deslocamento da linha guia",
+    "Mitad del ancho de trabajo": "Metade da largura de trabalho",
+    "Ángulo": "Ângulo",
+    "Es el menor radio de giro que admite la máquina.":
+        "É o menor raio de giro que a máquina consegue fazer.",
+    "Mide el ancho completo de la franja de trabajo, de borde a borde.":
+        "Mede a largura total da faixa de trabalho, de uma borda à outra.",
+    "Limita la longitud de los segmentos rectos entre puntos consecutivos del recorrido.":
+        "Limita o comprimento dos segmentos retos entre pontos consecutivos do percurso.",
+    "Se aplica en BOTA3 y al verificar toda la maniobra, según el espacio disponible. Con cero, se usa solo el máximo.":
+        "Aplica-se no BOTA3 e na verificação de toda a manobra, conforme o espaço disponível. Com zero, vale só o máximo.",
+    "Permite reconocer el extremo de una pasada como conectado a una cabecera cercana.":
+        "Permite considerar a extremidade de uma passada conectada a uma cabeceira próxima.",
+    "Fija el radio del arco principal, tangente a la cabecera.":
+        "Define o raio do arco principal, tangente à cabeceira.",
+    "Limita la longitud del segmento recto entre dos vértices consecutivos de este arco. "
+    "Un máximo menor puede añadir puntos a la curva. Con cero, se usa el máximo compartido.":
+        "Limita o comprimento do segmento reto entre dois vértices consecutivos deste arco. "
+        "Um limite menor pode acrescentar pontos à curva. Com zero, vale o máximo geral.",
+    "Delimitan los radios que BOTA3 prueba para unir la recta intermedia con la pasada.":
+        "Delimitam os raios que o BOTA3 testa para ligar a reta intermediária à passada.",
+    "Es el margen inicial que se suma a la mitad del ancho de trabajo para desplazar la guía.":
+        "É a margem inicial somada à metade da largura de trabalho para deslocar a guia.",
+    "Limita los márgenes que se prueban si queda un giro pendiente o un hueco de cobertura. Cero desactiva el rango.":
+        "Limita as margens testadas se uma manobra ficar pendente ou houver uma falha de cobertura. Zero desativa a faixa.",
+    "El rango se aplica al ángulo interior entre los tramos de cabecera y de pasada que se conservan en el recorrido. "
+    "Incluye el ángulo inicial y excluye el final, salvo 180°.":
+        "A faixa se aplica ao ângulo interno entre os trechos da cabeceira e da passada que o percurso mantém. "
+        "Inclui o ângulo inicial e exclui o final, exceto 180°.",
+    "Es el radio del arco tangente que se prueba para ese rango de ángulos.":
+        "É o raio do arco tangente testado para essa faixa de ângulos.",
+    "Limita la separación entre puntos consecutivos del arco. Con cero, se usa el máximo compartido.":
+        "Limita o espaçamento entre pontos consecutivos do arco. Com zero, vale o máximo geral.",
+
     # Panel and controls
     "Idioma": "Idioma",
     "Cambiar idioma": "Alterar idioma",
@@ -254,8 +299,8 @@ TRANSLATIONS = {
     "Verificar y ajustar vértices": "Verificar e ajustar vértices",
     "Revisa la distancia entre vértices de cada maniobra generada.":
         "Verifica a distância entre os vértices de cada manobra gerada.",
-    "Distancia máx. en el arco de giro (m)": "Distância máx. no arco de giro (m)",
-    "Distancia máx. en la concordancia (m)": "Distância máx. na concordância (m)",
+    "Dist. máx. entre vértices del arco de giro (m)": "Dist. máx. entre vértices do arco de giro (m)",
+    "Dist. máx. entre vértices de la concordancia (m)": "Dist. máx. entre vértices da concordância (m)",
     "Usar máximo compartido": "Usar máximo compartilhado",
     "Las distancias máximas de los arcos deben ser positivas o usar el máximo compartido.":
         "As distâncias máximas dos arcos devem ser positivas ou usar o máximo compartilhado.",

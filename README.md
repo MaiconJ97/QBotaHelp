@@ -28,7 +28,7 @@ Requiere **QGIS 4.2 o posterior**. El complemento se verificó con QGIS 4.2.3 en
 2. En QGIS, abre **Complementos → Administrar e instalar complementos → Instalar a partir de ZIP**.
 3. Selecciona el ZIP y abre **Vectorial → QBotaHelp → QBotaHelp**.
 
-Abre el selector con la bandera en **Preferencias** para elegir español o portugués de Brasil. QBotaHelp recuerda el idioma en el perfil de QGIS.
+Abre el selector con la bandera en **Preferencias** para elegir español, portugués de Brasil o inglés. QBotaHelp recuerda el idioma en el perfil de QGIS.
 
 ## Generar un recorrido
 

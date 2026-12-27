@@ -387,7 +387,7 @@ class PluginTest(unittest.TestCase):
         self.assertAlmostEqual(feature["entrada_lograda_m"], 5)
         self.assertAlmostEqual(feature["salida_lograda_m"], 10)
 
-    def test_flag_switch_updates_portuguese_ui_and_generated_results(self):
+    def test_flag_switch_updates_translated_ui_and_generated_results(self):
         headland = self.layer("Cabeceira", "LineString", "LINESTRING (-50 0,200 0)")
         guides = self.layer("Linhas", "LineString", *(f"LINESTRING ({x} 0,{x} -150)" for x in (0, 60, 120)))
         self.canvas.setLayers([headland, guides])
@@ -444,6 +444,26 @@ class PluginTest(unittest.TestCase):
 
         load_language()
         self.assertEqual(tr("Generar recorrido"), "Gerar percurso")
+
+        self.assertFalse(flags["en"].icon().isNull())
+        flags["en"].trigger()
+        self.assertEqual(self.panel.generate_button.text(), "Generate route")
+        self.assertEqual(self.panel.visits, visits)
+        dialog = PreferencesDialog(self.panel.profiles, self.panel)
+        self.assertEqual(dialog.diagram_button.text(), "Parameter Help")
+        self.assertEqual(dialog.tabs.tabText(0), "Shared parameters")
+        self.assertEqual(dialog.fields["width"].locale().decimalPoint(), ".")
+        self.panel.run()
+        self.wait_for_result()
+        layers = self.results()
+        self.assertEqual(layers["Turns"].featureCount(), 1)
+        pending_layer = layers["Pending transitions"]
+        pending, = pending_layer.getFeatures()
+        self.assertEqual(pending["motivo"], "No shared headland")
+        self.assertEqual(pending_layer.attributeAlias(pending_layer.fields().indexFromName("desde")), "From pass")
+        load_language()
+        self.assertEqual(tr("Generar recorrido"), "Generate route")
+
         flags["es"].trigger()
         self.assertEqual(self.panel.mode.currentText(), "Simple")
         self.assertEqual(self.panel.generate_button.text(), "Generar recorrido")

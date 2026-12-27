@@ -452,6 +452,24 @@ class PlannerTest(unittest.TestCase):
         self.assertGreater((turn.points[1] - turn.points[0]).x, 0)
         self.assertLess((turn.points[-1] - turn.points[-2]).y, 0)
 
+    def test_simple_finds_acute_fillet_beyond_the_initial_search_window(self):
+        angle = math.radians(20)
+        direction = Point(math.cos(angle), -math.sin(angle))
+        arrival = line((150, 0), (150, -45))
+        setback = self.simple.minimum / math.tan(angle / 2)
+        for length, reason in ((100, ""), (45, "giro_inviable")):
+            with self.subTest(passage_length=length):
+                departure = Line((Point(0, 0), direction * length))
+                result = generate((Passage("1", departure, True), Passage("2", arrival, False)),
+                                  (self.top,), self.simple)
+                self.assertEqual(result.reasons, (reason,))
+                if not reason:
+                    turn, = result.maneuvers
+                    self.assertAlmostEqual(turn.from_trim, setback)
+                    self.assertAlmostEqual(turn.departure_fillet, self.simple.minimum)
+                    self.assertEqual(turn.bota_count, 0)
+                    self.assertAlmostEqual((turn.points[0] - result.geometries[0][-1]).norm(), 0)
+
     def test_manual_connection_keeps_the_clicked_arms_and_travel_direction(self):
         guide = line((0, 150), (0, -150))
         override = JunctionOverride("fillet", 16)

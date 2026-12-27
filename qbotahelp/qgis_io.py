@@ -29,12 +29,12 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QMetaType
 from qgis.PyQt.QtGui import QColor, QFont
 
+from . import en, pt_br
 from .geometry import EPS, Line, Point
 from .i18n import language, tr
 from .labels import passage_labels
 from .loop import opening_order
 from .planner import Cancelled, as_geometry, generate, route_sections
-from .pt_br import FIELD_ALIASES
 
 REASONS = {
     "sin_cabecera": "Sin cabecera común",
@@ -349,7 +349,7 @@ def _layer(name, geometry_type, crs, fields, rows, symbol, *, editable=False):
     if not provider.addAttributes([QgsField(field, kind) for field, kind in fields]):
         raise ValueError(tr("No se pudieron crear los campos de {name}.", name=name))
     layer.updateFields()
-    aliases = FIELD_ALIASES if language() == "pt_BR" else SPANISH_FIELD_ALIASES
+    aliases = {"pt_BR": pt_br.FIELD_ALIASES, "en": en.FIELD_ALIASES}.get(language(), SPANISH_FIELD_ALIASES)
     for index, (field_name, _) in enumerate(fields):
         if field_name in aliases:
             layer.setFieldAlias(index, aliases[field_name])

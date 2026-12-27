@@ -2,23 +2,29 @@
 
 [Español](README.md) | [English](README.en.md) | Português (Brasil)
 
-QBotaHelp é a adaptação para QGIS do BotaHelp, desenvolvido para AutoCAD e Civil 3D. [Repositório original do BotaHelp no GitHub](https://github.com/MaiconJ97/BotaHelp)
+QBotaHelp é a adaptação para QGIS do BotaHelp, projeto para AutoCAD e Civil 3D. [Repositório original do BotaHelp no GitHub](https://github.com/MaiconJ97/BotaHelp)
 
 Marque as passadas e as cabeceiras no mapa. O QBotaHelp traça um percurso editável para a máquina. No modo BOTA, o complemento também calcula a cobertura na região das manobras.
 
 ## Manobras
 
-| Modo | O que gera |
-| --- | --- |
-| **Simples** | Giros tangentes sobre a cabeceira, respeitando o raio mínimo de giro e os raios de concordância do perfil da máquina. |
-| **BOTA · Buscar cobertura total** | Busca cobrir toda a área de cada manobra. Testa primeiro o BOTAFILLET e usa o BOTA3 quando necessário. O resultado mostra as falhas de cobertura restantes. |
-| **Laço** | Desloca o giro para um lado e faz a ligação tangente com as passadas. Em **Sobre a cabeceira**, posiciona o círculo primeiro e ajusta cada conexão separadamente. Você pode definir a abertura ao entrar e ao sair da cabeceira ou partir das extremidades das passadas. |
+| Modo                              | O que gera                                                                                                                                                                          |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Simples**                       | Giros tangentes sobre a cabeceira, respeitando o raio mínimo de giro e os raios de concordância do perfil da máquina.                                                               |
+| **BOTA · Buscar cobertura total** | Busca cobrir toda a área de cada manobra. Testa primeiro o BOTAFILLET e usa o BOTA3 quando necessário. O resultado mostra as falhas de cobertura restantes.                         |
+| **Laço**                          | Desloca o giro para um lado e faz a ligação tangente com as passadas. Você pode ajustar a abertura de cada lado e apoiar o laço na cabeceira ou partir das extremidades das linhas. |
 
-Use **Conexão manual** para ligar uma única passada à cabeceira com BOTAFILLET ou BOTA3.
+Use **Conexão manual** para ligar uma única passada à cabeceira com BOTAFILLET ou BOTA3. Em **Preferências**, você pode salvar perfis separados com os raios, a largura de trabalho e a distância máxima entre vértices de cada máquina.
 
 ### Perfis de máquina incluídos
 
-O QBotaHelp vem com perfis de máquina com parâmetros predefinidos. Em **Preferências → Configurar parâmetros**, você pode ajustar os raios, a largura de trabalho e a distância entre vértices ou criar seus próprios perfis.
+| Perfil | Largura de trabalho | Distância mín. entre vértices | Distância máx. no arco principal do BOTA3 |
+| --- | --- | --- | --- |
+| PV John Deere 36,576M | 36,567 m | 0,5 m | 0,7 m |
+| PV John Deere 30M | 30 m | 0,5 m | 0,7 m |
+| PV CaseIH 30M | 30 m | 0,8 m | 1,1 m |
+
+Nos três perfis, o raio mínimo de giro e o raio do arco principal do BOTA3 são de 10 m. A margem inicial da linha guia é de 0,150 m e os raios de concordância vão de 10 a 30 m. A distância máxima geral entre vértices é de 1,5 m. O BOTA3 aplica a distância mínima onde há espaço entre as tangências.
 
 ## Instalação
 
@@ -37,8 +43,6 @@ No painel do QBotaHelp, clique na bandeira em **Preferencias** e selecione **Por
 3. Clique em **Selecionar passadas** e selecione as linhas na ordem de trabalho. Arraste o mouse sobre várias passadas para selecioná-las de uma vez. Se a máquina precisar percorrer a mesma passada novamente, selecione a linha mais uma vez.
 4. Confira a numeração das passadas e o sentido de trabalho proposto. Use **Marcar início** para escolher a extremidade inicial.
 5. Escolha o perfil da máquina e o modo de manobra. Clique em **Gerar percurso**.
-
-Em **Ajustar conexões**, você pode definir o raio de entrada e o de saída da cabeceira para a manobra selecionada. No BOTAFILLET, o valor é o raio da conexão. No BOTA3, é o raio do arco principal, e a concordância tem um campo próprio.
 
 O QGIS agrupa o percurso editável, as passadas numeradas e as manobras em camadas temporárias. Se faltar uma cabeceira em comum ou a manobra não couber, o QBotaHelp registra o motivo em **Transições pendentes** e continua na próxima passada. Para guardar as camadas, exporte-as para um GeoPackage.
 

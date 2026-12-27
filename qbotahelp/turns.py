@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from itertools import pairwise
-from math import asin, atan2, degrees, isfinite, pi, sqrt
+from math import asin, atan2, degrees, isfinite, pi, sqrt, tan
 
 from qgis.core import Qgis, QgsGeometry, QgsPointXY
 
@@ -119,13 +119,44 @@ def _crosses_arm(arc, arm, start, end):
 
 
 def simple_connections(headland, station, guide, radius, tolerance, spacing=DEFAULT_VERTEX_SPACING,
-                       *, vertex_limit=0.0):
+                       *, vertex_limit=0.0, extend_acute=False):
     """Yield BOTAFILLET candidates near a headland station in travel order.
 
     The headland approaches the junction and the guide leaves it.
     ``vertex_limit`` supplies a band-specific chord limit when positive.
+    ``extend_acute`` retries an empty search farther along the retained arms.
     """
     window = 4 * radius + tolerance
+    found = False
+    for candidate in _simple_arc_connections(headland, station, guide, radius, tolerance, spacing, vertex_limit, window):
+        found = True
+        yield candidate
+
+    # A guide already tangent to the headland can enter with zero curvature.
+    tip = guide.points[0]
+    guide_direction = guide.segments[0].direction
+    for a in headland.near(station, tolerance):
+        projected = a.projection(tip)
+        along = a.station + projected
+        if (a.contains(projected) and (a.point(projected) - tip).norm() <= EPS
+                and headland.heading(along, True).dot(guide_direction) >= 1 - EPS):
+            found = True
+            yield Connection(along, 0.0, (tip,), 0.0)
+
+    if found or not extend_acute:
+        return
+    cab_arm = headland.heading(station, True) * -1
+    angle = atan2(abs(cab_arm.cross(guide_direction)), cab_arm.dot(guide_direction))
+    if angle > EPS:
+        # The tangent setback on straight arms grows as the retained angle closes.
+        extended = radius / tan(angle / 2) + radius + tolerance
+        if extended > window:
+            yield from _simple_arc_connections(
+                headland, station, guide, radius, tolerance, spacing, vertex_limit, extended,
+            )
+
+
+def _simple_arc_connections(headland, station, guide, radius, tolerance, spacing, vertex_limit, window):
     joint = headland.point(station)
     cab_arm = headland.heading(station, True) * -1
     guide_arm = guide.segments[0].direction
@@ -161,16 +192,6 @@ def simple_connections(headland, station, guide, radius, tolerance, spacing=DEFA
                     yield Connection(head_station, guide_station, points, radius * angle,
                                      preference=(max(distance, guide_station), distance + guide_station),
                                      fillet_radius=radius, vertex_arcs=(VertexArc(turn, vertex_limit),))
-
-    # A guide already tangent to the headland can enter with zero curvature.
-    tip = guide.points[0]
-    guide_direction = guide.segments[0].direction
-    for a in headland.near(station, tolerance):
-        projected = a.projection(tip)
-        along = a.station + projected
-        if (a.contains(projected) and (a.point(projected) - tip).norm() <= EPS
-                and headland.heading(along, True).dot(guide_direction) >= 1 - EPS):
-            yield Connection(along, 0.0, (tip,), 0.0)
 
 
 def _circle_roots(segment, origin, center, radius):

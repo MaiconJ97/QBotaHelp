@@ -11,14 +11,20 @@ Mark the field passes and headlands on the map. QBotaHelp draws an editable rout
 | Mode | What it generates |
 | --- | --- |
 | **Simple** | Tangent turns along the headland using the machine profile's minimum turning radius and fillet radii. |
-| **BOTA · Buscar cobertura total** (Aim for full coverage) | Aims to cover the entire turn area. It tries BOTAFILLET first, uses BOTA3 when needed, and reports any remaining gaps. |
-| **Lazo** (Loop) | Offsets the turn to one side and joins the passes tangentially. With **Sobre la cabecera** (On the headland), it places the circle first and fits each connection separately. You can set the headland entry and exit openings or start at the ends of the passes. |
+| **BOTA · Aim for full coverage** | Aims to cover the entire turn area. It tries BOTAFILLET first, uses BOTA3 when needed, and reports any remaining gaps. |
+| **Loop** | Offsets the turn to one side and joins the passes tangentially. Set the opening on each side and choose whether the loop touches the headland or starts at the ends of the passes. |
 
-**QBotaHelp manual** connects one pass to a headland using BOTAFILLET or BOTA3.
+**Manual connection** connects one pass to a headland using BOTAFILLET or BOTA3. Under **Preferences**, you can save separate machine profiles with their radii, working widths, and maximum spacing between vertices.
 
 ### Included machine profiles
 
-QBotaHelp includes machine profiles with preset parameters. Under **Preferencias → Configurar parámetros**, you can adjust turning radii, working widths, and vertex spacing or create your own profiles.
+| Profile | Working width | Min. vertex spacing | Max. spacing on the BOTA3 main arc |
+| --- | --- | --- | --- |
+| PV John Deere 36,576M | 36.567 m | 0.5 m | 0.7 m |
+| PV John Deere 30M | 30 m | 0.5 m | 0.7 m |
+| PV CaseIH 30M | 30 m | 0.8 m | 1.1 m |
+
+All three profiles set a minimum turning radius and BOTA3 main arc radius of 10 m, an initial guide line clearance of 0.150 m and fillet radii from 10 to 30 m. The shared maximum vertex spacing is 1.5 m. BOTA3 applies the minimum spacing where there is room between tangency points.
 
 ## Installation
 
@@ -28,21 +34,17 @@ Requires **QGIS 4.2 or later**. The plugin was tested on QGIS 4.2.3 for Windows.
 2. In the QGIS plugin manager, select **Install from ZIP**.
 3. Select the ZIP file, then open **Vector → QBotaHelp → QBotaHelp**.
 
-Open the flag menu in **Preferencias** (Preferences) to choose Spanish or Brazilian Portuguese. QBotaHelp remembers the language in your QGIS profile.
+Open the flag menu in **Preferences** (**Preferencias** in Spanish) and select **English**. QBotaHelp remembers the language in your QGIS profile.
 
 ## Generate a route
 
-The button names below match the plugin's Spanish interface.
-
 1. Open a project with field passes and headlands. Use a projected coordinate reference system (CRS) in metres. You can select lines from any vector line layer, regardless of its name.
-2. Click **Marcar cabeceras** (Select headlands), then select the lines where the machine can turn.
-3. Click **Marcar pasadas** (Select passes), then select the passes in working order. Drag across several passes to select them together, or select a pass again if the machine needs to traverse it more than once.
-4. Check the pass numbers and proposed travel direction. Use **Marcar inicio** (Set start) to choose the starting endpoint.
-5. Choose a machine profile and turn mode, then click **Generar recorrido** (Generate route).
+2. Click **Select headlands**, then select the lines where the machine can turn.
+3. Click **Select passes**, then select the passes in working order. Drag across several passes to select them together, or select a pass again if the machine needs to traverse it more than once.
+4. Check the pass numbers and proposed travel direction. Use **Set start** to choose the starting endpoint.
+5. Choose a machine profile and turn mode, then click **Generate route**.
 
-Use **Ajustar empalmes** (Adjust connections) to set the headland entry and exit radii for the selected turn. In BOTAFILLET, this sets the radius of the connection. In BOTA3, it sets the main arc radius, and the fillet has its own field.
-
-QGIS groups the editable route, numbered passes and turns into temporary layers. If two passes share no headland or a turn doesn't fit, QBotaHelp records the reason in **Saltos pendientes** (Pending transitions) and continues from the next pass. To keep the layers, export them to a GeoPackage.
+QGIS groups the editable route, numbered passes and turns into temporary layers. If two passes share no headland or a turn doesn't fit, QBotaHelp records the reason in **Pending transitions** and continues from the next pass. To keep the layers, export them to a GeoPackage.
 
 ## Development
 

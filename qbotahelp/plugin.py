@@ -364,8 +364,9 @@ class Panel(QDockWidget):
         return button
 
     def _set_number_locale(self):
-        if language() == "pt_BR":
-            self.setLocale(QLocale("pt_BR"))
+        locale = {"pt_BR": "pt_BR", "en": "en_GB"}.get(language())
+        if locale:
+            self.setLocale(QLocale(locale))
         else:
             self.unsetLocale()
 
@@ -800,6 +801,7 @@ class Panel(QDockWidget):
 
     def _generate_manual(self, headland, head_pick, guide, guide_pick, crs):
         dialog = QDialog(self)
+        dialog.setLocale(self.locale())
         dialog.setWindowTitle(tr("QBotaHelp manual"))
         layout = QVBoxLayout(dialog)
         form = QFormLayout()
@@ -876,6 +878,7 @@ class Panel(QDockWidget):
         pair = tuple(self.visits[base] for base in self._order()[index:index + 2])
         current = self.adjustments.get(pair, TurnOverride())
         dialog = QDialog(self)
+        dialog.setLocale(self.locale())
         dialog.setWindowTitle(tr("Empalmes del salto {first} → {last}", first=index + 1, last=index + 2))
         layout = QVBoxLayout(dialog)
         departure = self._junction_fields(

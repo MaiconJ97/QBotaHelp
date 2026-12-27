@@ -1,7 +1,7 @@
 [general]
 name=QBotaHelp
 description=Plan routes for agricultural machinery and generate headland turns between field passes.
-version=0.2.36
+version=0.2.45
 qgisMinimumVersion=4.2
 author=Maicon Marcarini
 email=maicon_jhoniml@outlook.com
@@ -14,5 +14,14 @@ tracker=https://github.com/MaiconJ97/QBotaHelp/issues
 repository=https://github.com/MaiconJ97/QBotaHelp
 category=Vector
 icon=icon.png
-experimental=False
-changelog=0.2.36 - First stable release for the QGIS Plugin Repository.
+experimental=True
+changelog=0.2.45 - Adds English to the language menu and gives the Parameter Help button a red border.
+    0.2.44 - Adds clearer dimension lines and arrowheads for vertex spacing in the parameter diagrams.
+    0.2.43 - Renames the settings button to Parameter Help.
+    0.2.42 - Uses a single number for each parameter group in the BOTA3 and BOTAFILLET diagrams.
+    0.2.41 - Shows a BOTA maneuver with oblique passes and simplifies the parameter diagrams.
+    0.2.40 - Shows how the maximum distance between vertices is measured on each BOTA3 arc.
+    0.2.39 - Adds buttons to switch between parameter diagrams in the help window.
+    0.2.38 - Adds parameter diagrams for Shared, BOTA3, and BOTAFILLET settings in Spanish and Brazilian Portuguese.
+    0.2.37 - Fixes missed Simple turns at acute angles by extending the tangency search.
+    0.2.36 - First stable release for the QGIS Plugin Repository.

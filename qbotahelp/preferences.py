@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 from qgis.PyQt.QtCore import QSignalBlocker
+from qgis.PyQt.QtGui import QPalette
 from qgis.PyQt.QtWidgets import (
     QComboBox,
     QDialog,
@@ -20,6 +21,7 @@ from qgis.PyQt.QtWidgets import (
 
 from .fillet_config import FilletBandsEditor
 from .i18n import tr
+from .parameter_diagrams import ARC_VERTEX_SPACING_HELP, ParameterDiagramDialog
 from .profiles import DEFAULT_SETTINGS, MachineProfiles
 
 
@@ -37,6 +39,8 @@ def number_field(value, required=False):
 class PreferencesDialog(QDialog):
     def __init__(self, profiles, parent=None):
         super().__init__(parent)
+        if parent is not None:
+            self.setLocale(parent.locale())
         self.active = profiles.active
         self.machines = profiles.machines.copy()
         self.profiles = profiles
@@ -79,10 +83,10 @@ class PreferencesDialog(QDialog):
 
         bota = self._form("BOTA3")
         self._field(bota, "Radio de giro de la máquina (m)", "fixed", required=True)
-        self._arc_spacing(bota, "Distancia máx. en el arco de giro (m)", "bota_turn_vertex_spacing")
+        self._arc_spacing(bota, "Dist. máx. entre vértices del arco de giro (m)", "bota_turn_vertex_spacing")
         self._field(bota, "Concordancia mínima (m)", "fillet_min")
         self._field(bota, "Concordancia máxima (m)", "fillet_max")
-        self._arc_spacing(bota, "Distancia máx. en la concordancia (m)", "bota_fillet_vertex_spacing")
+        self._arc_spacing(bota, "Dist. máx. entre vértices de la concordancia (m)", "bota_fillet_vertex_spacing")
         self._field(bota, "Seguridad de la línea guía (m)", "guide_clearance").setSingleStep(0.01)
         clearance_max = self._field(bota, "Seguridad máxima de la línea guía (m)", "guide_clearance_max")
         clearance_max.setSingleStep(0.01)
@@ -100,11 +104,33 @@ class PreferencesDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText(tr("Guardar"))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("Cancelar"))
+        self.diagram_button = buttons.addButton(tr("Ayuda de parámetros"), QDialogButtonBox.ButtonRole.HelpRole)
+        self.diagram_button.setAutoDefault(False)
+        background = self.diagram_button.palette().color(QPalette.ColorRole.Button)
+        border = "#b42318" if background.lightness() >= 128 else "#ff8579"
+        self.diagram_button.setStyleSheet(f"""
+            QPushButton {{
+                background-color: palette(button);
+                border: 2px solid {border};
+                border-radius: 4px;
+                padding: 4px 10px;
+            }}
+            QPushButton:hover {{ background-color: palette(base); }}
+            QPushButton:focus {{ border-style: dashed; }}
+            QPushButton:pressed {{ background-color: palette(midlight); }}
+        """)
+        buttons.helpRequested.connect(self._show_diagram)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self._update_profiles()
         self.machine_combo.currentTextChanged.connect(self._select_profile)
+
+    def _show_diagram(self):
+        titles = tuple(self.tabs.tabText(index) for index in range(self.tabs.count()))
+        dialog = ParameterDiagramDialog(self.tabs.currentIndex(), titles, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _form(self, title):
         page = QWidget()
@@ -123,6 +149,7 @@ class PreferencesDialog(QDialog):
         field = self._field(form, label, key)
         field.setSingleStep(0.1)
         field.setSpecialValueText(tr("Usar máximo compartido"))
+        field.setToolTip(tr(ARC_VERTEX_SPACING_HELP))
 
     def _minimum_changed(self, minimum):
         for name in ("fixed", "fillet_min", "fillet_max"):
@@ -182,7 +209,7 @@ class PreferencesDialog(QDialog):
                 self.machine_combo.setCurrentText(self.active)
 
     def _ask_name(self, title, current=""):
-        name, accepted = QInputDialog.getText(self, title, "Nombre de la máquina", text=current)
+        name, accepted = QInputDialog.getText(self, tr(title), tr("Nombre de la máquina"), text=current)
         if not accepted:
             return None
         name = name.strip()

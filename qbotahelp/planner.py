@@ -345,13 +345,15 @@ def _fillet_options(headland, station, guide, angle, settings, override):
     band = botafillet_band(angle, settings.fillet_bands) if override is None else None
     radius = override or (max(settings.minimum, band.radius) if band else settings.minimum)
     maximum = band.vertex_spacing if band and band.radius >= settings.minimum else 0.0
+    extend_acute = settings.mode == "Simple"
     options = _local_options(
         simple_connections(headland, station, guide, radius, settings.tolerance, settings.vertex_spacing,
-                           vertex_limit=maximum), station, 8,
+                           vertex_limit=maximum, extend_acute=extend_acute), station, 8,
     )
     if override is None and radius > settings.minimum and not options:
         options.extend(_local_options(
-            simple_connections(headland, station, guide, settings.minimum, settings.tolerance, settings.vertex_spacing),
+            simple_connections(headland, station, guide, settings.minimum, settings.tolerance, settings.vertex_spacing,
+                               extend_acute=extend_acute),
             station, 8,
         ))
     return options

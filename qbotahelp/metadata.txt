@@ -8,7 +8,7 @@ email=maicon_jhoniml@outlook.com
 about=Select field passes and headlands to generate an editable route. Choose one of three turn modes.
     Simple follows the headland and joins the passes with tangent curves.
     BOTA tries alternative turns to improve coverage near the headland.
-    Loop (Lazo) joins two passes with an outward loop and adjustable entry and exit openings.
+    Bulb loop (Lazo-Lámpara) joins two passes with an outward loop and adjustable entry and exit openings.
 homepage=https://github.com/MaiconJ97/QBotaHelp/blob/main/README.en.md
 tracker=https://github.com/MaiconJ97/QBotaHelp/issues
 repository=https://github.com/MaiconJ97/QBotaHelp

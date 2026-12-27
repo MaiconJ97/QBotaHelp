@@ -12,7 +12,7 @@ Marca las pasadas y las cabeceras en el mapa. QBotaHelp genera un recorrido edit
 | --- | --- |
 | **Simple** | Giros tangentes sobre la cabecera con el radio mínimo y los radios de concordancia del perfil. |
 | **BOTA · Buscar cobertura total** | Busca cubrir el 100 % de la zona de cada giro. Prueba BOTAFILLET primero y recurre a BOTA3 si hace falta. El resultado muestra los huecos que quedan. |
-| **Lazo** | Desplaza el giro hacia un lado y lo empalma por tangencia con las pasadas. En **Sobre la cabecera**, coloca el círculo primero y busca por separado cada empalme. Puedes ajustar las aberturas al entrar y al salir de la cabecera, o partir de los extremos de las pasadas. |
+| **Lazo-Lámpara** | Desplaza el giro hacia un lado y lo empalma por tangencia con las pasadas. En **Sobre la cabecera**, coloca el círculo primero y busca por separado cada empalme. Puedes ajustar las aberturas al entrar y al salir de la cabecera, o partir de los extremos de las pasadas. |
 
 **QBotaHelp manual** conecta una sola pasada con la cabecera mediante BOTAFILLET o BOTA3.
 
@@ -33,7 +33,7 @@ Abre el selector con la bandera en **Preferencias** para elegir español, portug
 ## Generar un recorrido
 
 1. Abre un proyecto con líneas de pasadas y cabeceras. Usa un CRS proyectado en metros. Puedes elegir las líneas en cualquier capa vectorial de líneas, independientemente de su nombre.
-2. Pulsa **Marcar cabeceras** y selecciona las líneas sobre las que se puede girar.
+2. Pulsa **Marcar cabeceras** y selecciona las líneas sobre las que se puede girar. Cada cabecera debe ser una línea abierta.
 3. Pulsa **Marcar pasadas** y selecciona las líneas en el orden de trabajo. Puedes arrastrar el ratón para seleccionar varias líneas y volver a elegir una pasada si la máquina debe recorrerla otra vez.
 4. Revisa la numeración y el sentido propuesto. Usa **Marcar inicio** para elegir el extremo inicial.
 5. Elige el perfil de máquina y el modo. Pulsa **Generar recorrido**.

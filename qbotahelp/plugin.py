@@ -45,7 +45,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from .geometry import Line, Point
+from .geometry import EPS, Line, Point
 from .headlands import Headlands
 from .i18n import LANGUAGES, flag_icon, language, load_language, save_language, tr
 from .labels import PassageLabel, StartMarker, passage_labels
@@ -213,7 +213,7 @@ class Panel(QDockWidget):
             self.mode, "BOTA · Buscar cobertura total", "BOTA",
             "Busca el 100 % de cobertura en la zona de cada giro. Prueba BOTAFILLET y recurre a BOTA3 si hace falta.",
         )
-        self._option(self.mode, "Lazo", "Lazo")
+        self._option(self.mode, "Lazo-Lámpara", "Lazo")
         self._row(form, "Tipo de maniobra", self.mode)
         self.loop_position = QComboBox()
         self._option(self.loop_position, "Final de las pasadas", False)
@@ -387,13 +387,13 @@ class Panel(QDockWidget):
                 self.crs_button.setText(tr("CRS del proyecto"))
             self.boundary_button.setText(tr("Límite elegido" if self.boundary else "Elegir límite"))
             self.target_button.setText(tr("Polígono elegido" if self.target else "Elegir polígono"))
-            self.refresh()
-            if self.picking:
-                self._show_picking_help()
-            elif self.headers or self.references:
-                self._selection_status()
-            else:
-                self.status.setText(tr("Marca las cabeceras y las pasadas en el mapa."))
+            if self.refresh():
+                if self.picking:
+                    self._show_picking_help()
+                elif self.headers or self.references:
+                    self._selection_status()
+                else:
+                    self.status.setText(tr("Marca las cabeceras y las pasadas en el mapa."))
             if self._on_language_changed is not None:
                 self._on_language_changed()
         self._show_language()
@@ -532,8 +532,8 @@ class Panel(QDockWidget):
                 point = Point(map_point.x(), map_point.y())
                 self.directions[0] = (point - line.points[-1]).norm() < (point - line.points[0]).norm()
                 self.stop_picking()
-                self.refresh()
-                self.status.setText(tr("Extremo inicial actualizado."))
+                if self.refresh():
+                    self.status.setText(tr("Extremo inicial actualizado."))
                 return
             polygon = self.picking in ("target", "boundary")
             kind = Qgis.GeometryType.Polygon if polygon else Qgis.GeometryType.Line
@@ -592,6 +592,9 @@ class Panel(QDockWidget):
             if reference in self.headers:
                 self.headers.remove(reference)
             else:
+                points = reference.line(self._crs()).points
+                if (points[0] - points[-1]).norm() <= EPS:
+                    raise ValueError("La cabecera está cerrada. Usa una línea abierta.")
                 self.headers.append(reference)
         elif self.picking == "passes":
             self._append_passages((reference,))
@@ -615,10 +618,11 @@ class Panel(QDockWidget):
             self.next_visit += 1
 
     def _finish_selection(self):
-        self.refresh()
+        refreshed = self.refresh()
         if self.picking == "passes":
             self.list.setCurrentRow(self._order().index(len(self.references) - 1))
-        self._selection_status()
+        if refreshed:
+            self._selection_status()
 
     def _selection_status(self):
         self.status.setText(tr("{headers} cabeceras · {passes} pasadas",
@@ -652,6 +656,8 @@ class Panel(QDockWidget):
         return tuple((reference.identifier, reference.line(crs)) for reference in self.headers)
 
     def refresh(self):
+        """Redraw the selection. Return False after reporting an error in the status."""
+        succeeded = True
         self.head_band.reset(Qgis.GeometryType.Line)
         self.pass_band.reset(Qgis.GeometryType.Line)
         self._clear_labels()
@@ -683,6 +689,7 @@ class Panel(QDockWidget):
                         self._show_labels(passages, lines, crs)
         except (ValueError, RuntimeError, QgsCsException) as error:
             self.status.setText(tr(str(error)))
+            succeeded = False
         for index, (base, backwards) in enumerate(zip(self._order(), self.orientations), start=1):
             item = QListWidgetItem(f"{index}. {'◀' if backwards else '▶'}  {self.references[base].display_label}")
             item.setData(Qt.ItemDataRole.UserRole, self.visits[base])
@@ -691,6 +698,7 @@ class Panel(QDockWidget):
                 row = index - 1
         if self.references:
             self.list.setCurrentRow(max(0, min(row, len(self.references) - 1)))
+        return succeeded
 
     def _arrow(self, line, crs):
         size = min(7.0, line.length / 6)
@@ -1012,7 +1020,7 @@ class Panel(QDockWidget):
             self.progress.setValue(0)
             self.status.setText(tr("Calculando el recorrido…"))
             QgsApplication.taskManager().addTask(self.task)
-        except (ValueError, RuntimeError) as error:
+        except (ValueError, RuntimeError, QgsCsException) as error:
             self._detach_task()
             self.status.setText(tr(str(error)))
 

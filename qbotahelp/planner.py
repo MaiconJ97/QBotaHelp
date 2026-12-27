@@ -94,7 +94,7 @@ class Settings:
         if not all(isfinite(value) for value in values) or self.minimum <= 0 or self.tolerance < 0:
             raise ValueError("Indica un radio mínimo positivo y una tolerancia válida.")
         if self.mode not in ("Simple", "BOTA", "Lazo"):
-            raise ValueError("Elige el modo Simple, BOTA o Lazo.")
+            raise ValueError("Elige el modo Simple, BOTA o Lazo-Lámpara.")
         if not isfinite(self.vertex_spacing) or self.vertex_spacing <= 0:
             raise ValueError("La distancia máxima entre vértices debe ser positiva.")
         if not 0 <= self.minimum_vertex_spacing <= self.vertex_spacing:

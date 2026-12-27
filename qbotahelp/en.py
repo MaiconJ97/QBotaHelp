@@ -56,7 +56,7 @@ TRANSLATIONS = {
         "Create profiles and set turning radii, working width and vertex spacing.",
     "Maniobras": "Turns",
     "Simple": "Simple",
-    "Lazo": "Loop",
+    "Lazo-Lámpara": "Bulb loop",
     "Empalmes con BOTAFILLET.": "Connects passes to headlands with BOTAFILLET.",
     "BOTA · Buscar cobertura total": "BOTA · Aim for full coverage",
     "Busca el 100 % de cobertura en la zona de cada giro. Prueba BOTAFILLET y recurre a BOTA3 si hace falta.":
@@ -242,6 +242,7 @@ TRANSLATIONS = {
     # Errors shown by the panel and the preferences dialog
     "Elige un CRS proyectado en metros.": "Choose a projected CRS that uses metres.",
     "Elige un CRS de trabajo proyectado en metros.": "Choose a projected working CRS that uses metres.",
+    "La cabecera está cerrada. Usa una línea abierta.": "The headland is closed. Use an open line.",
     "Elige una pasada diferente de la cabecera.": "Choose a pass on a separate line from the headland.",
     "Marca al menos una pasada.": "Select at least one pass.",
     "Marca el extremo inicial de la primera pasada.": "Set the starting end of the first pass.",
@@ -252,7 +253,7 @@ TRANSLATIONS = {
         "For each range, enter angles between 0° and 180° with From below To, and a positive radius.",
     "Los rangos de ángulo no pueden superponerse.": "Angle ranges cannot overlap.",
     "Indica un radio mínimo positivo y una tolerancia válida.": "Enter a positive minimum radius and a valid tolerance.",
-    "Elige el modo Simple, BOTA o Lazo.": "Choose Simple, BOTA or Loop mode.",
+    "Elige el modo Simple, BOTA o Lazo-Lámpara.": "Choose Simple, BOTA or Bulb loop mode.",
     "La distancia máxima entre vértices debe ser positiva.": "Enter a positive maximum vertex spacing.",
     "La distancia mínima entre vértices debe estar entre cero y la máxima.":
         "Set the minimum vertex spacing between zero and the maximum.",

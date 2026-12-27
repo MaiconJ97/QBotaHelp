@@ -56,7 +56,7 @@ TRANSLATIONS = {
         "Crie perfis e ajuste os raios, a largura de trabalho e o espaçamento entre vértices.",
     "Maniobras": "Manobras",
     "Simple": "Simples",
-    "Lazo": "Laço",
+    "Lazo-Lámpara": "Laço-Lâmpada",
     "Empalmes con BOTAFILLET.": "Conexões com BOTAFILLET.",
     "BOTA · Buscar cobertura total": "BOTA · Buscar cobertura total",
     "Busca el 100 % de cobertura en la zona de cada giro. Prueba BOTAFILLET y recurre a BOTA3 si hace falta.":
@@ -243,6 +243,7 @@ TRANSLATIONS = {
     # Errors shown by the panel and the preferences dialog
     "Elige un CRS proyectado en metros.": "Escolha um SRC projetado em metros.",
     "Elige un CRS de trabajo proyectado en metros.": "Escolha um SRC de trabalho projetado em metros.",
+    "La cabecera está cerrada. Usa una línea abierta.": "A cabeceira está fechada. Use uma linha aberta.",
     "Elige una pasada diferente de la cabecera.": "Escolha uma linha de passada diferente da cabeceira.",
     "Marca al menos una pasada.": "Selecione pelo menos uma passada.",
     "Marca el extremo inicial de la primera pasada.": "Marque a extremidade inicial da primeira passada.",
@@ -253,7 +254,7 @@ TRANSLATIONS = {
         "Cada faixa precisa ter ângulos entre 0° e 180°, com início menor que o fim, e raio positivo.",
     "Los rangos de ángulo no pueden superponerse.": "As faixas de ângulo não podem se sobrepor.",
     "Indica un radio mínimo positivo y una tolerancia válida.": "Informe um raio mínimo positivo e uma tolerância válida.",
-    "Elige el modo Simple, BOTA o Lazo.": "Escolha o modo Simples, BOTA ou Laço.",
+    "Elige el modo Simple, BOTA o Lazo-Lámpara.": "Escolha o modo Simples, BOTA ou Laço-Lâmpada.",
     "La distancia máxima entre vértices debe ser positiva.": "A distância máxima entre vértices deve ser positiva.",
     "La distancia mínima entre vértices debe estar entre cero y la máxima.":
         "A distância mínima entre vértices deve estar entre zero e a máxima.",

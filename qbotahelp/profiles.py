@@ -28,7 +28,7 @@ def _sprayer_bands(spacings):
 
 
 JOHN_DEERE_SETTINGS = replace(
-    SPRAYER_SETTINGS, width=36.567, minimum_vertex_spacing=0.5, bota_turn_vertex_spacing=0.7,
+    SPRAYER_SETTINGS, width=36.576, minimum_vertex_spacing=0.5, bota_turn_vertex_spacing=0.7,
     fillet_bands=_sprayer_bands((0.7, 1.0, 1.2, 1.5)),
 )
 MACHINE_PRESETS = {

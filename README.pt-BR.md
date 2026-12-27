@@ -12,7 +12,7 @@ Marque as passadas e as cabeceiras no mapa. O QBotaHelp traça um percurso edit�
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Simples**                       | Giros tangentes sobre a cabeceira, respeitando o raio mínimo de giro e os raios de concordância do perfil da máquina.                                                               |
 | **BOTA · Buscar cobertura total** | Busca cobrir toda a área de cada manobra. Testa primeiro o BOTAFILLET e usa o BOTA3 quando necessário. O resultado mostra as falhas de cobertura restantes.                         |
-| **Laço**                          | Desloca o giro para um lado e faz a ligação tangente com as passadas. Você pode ajustar a abertura de cada lado e apoiar o laço na cabeceira ou partir das extremidades das linhas. |
+| **Laço-Lâmpada**                  | Desloca o giro para um lado e faz a ligação tangente com as passadas. Você pode ajustar a abertura de cada lado e apoiar o laço na cabeceira ou partir das extremidades das linhas. |
 
 Use **Conexão manual** para ligar uma única passada à cabeceira com BOTAFILLET ou BOTA3. Em **Preferências**, você pode salvar perfis separados com os raios, a largura de trabalho e a distância máxima entre vértices de cada máquina.
 
@@ -20,7 +20,7 @@ Use **Conexão manual** para ligar uma única passada à cabeceira com BOTAFILLE
 
 | Perfil | Largura de trabalho | Distância mín. entre vértices | Distância máx. no arco principal do BOTA3 |
 | --- | --- | --- | --- |
-| PV John Deere 36,576M | 36,567 m | 0,5 m | 0,7 m |
+| PV John Deere 36,576M | 36,576 m | 0,5 m | 0,7 m |
 | PV John Deere 30M | 30 m | 0,5 m | 0,7 m |
 | PV CaseIH 30M | 30 m | 0,8 m | 1,1 m |
 
@@ -39,7 +39,7 @@ No painel do QBotaHelp, clique na bandeira em **Preferencias** e selecione **Por
 ## Gerar um percurso
 
 1. Abra um projeto com linhas de passada e cabeceiras. Use um sistema de referência de coordenadas (SRC) projetado em metros. Você pode selecionar as linhas em qualquer camada vetorial de linhas, independentemente do nome.
-2. Clique em **Selecionar cabeceiras** e selecione as linhas onde a máquina pode realizar as manobras.
+2. Clique em **Selecionar cabeceiras** e selecione as linhas onde a máquina pode realizar as manobras. Cada cabeceira deve ser uma linha aberta.
 3. Clique em **Selecionar passadas** e selecione as linhas na ordem de trabalho. Arraste o mouse sobre várias passadas para selecioná-las de uma vez. Se a máquina precisar percorrer a mesma passada novamente, selecione a linha mais uma vez.
 4. Confira a numeração das passadas e o sentido de trabalho proposto. Use **Marcar início** para escolher a extremidade inicial.
 5. Escolha o perfil da máquina e o modo de manobra. Clique em **Gerar percurso**.

@@ -9,6 +9,7 @@ from unittest.mock import patch
 from qgis.core import (
     QgsApplication,
     QgsCoordinateReferenceSystem,
+    QgsCsException,
     QgsFeature,
     QgsGeometry,
     QgsMapRendererSequentialJob,
@@ -45,6 +46,7 @@ from qbotahelp.profiles import (
     read_profiles,
     save_profiles,
 )
+from qbotahelp.qgis_io import GenerationTask
 from qbotahelp.turns import FilletBand
 
 
@@ -171,6 +173,45 @@ class PluginTest(unittest.TestCase):
         self.assertEqual((settings.guide_clearance, settings.guide_clearance_max), (0.15, 0.20))
         self.assertEqual(tuple(round(margin, 2) for margin in settings.extra_guide_clearances()),
                          (0.16, 0.17, 0.18, 0.19, 0.20))
+
+    def test_closed_headland_is_rejected_with_a_message(self):
+        closed = self.layer("Contorno", "LineString", "LINESTRING (0 0,100 0,100 -100,0 -100,0 0)")
+        self.canvas.setLayers([closed])
+        self.canvas.setExtent(QgsRectangle(-50, -150, 150, 50))
+        self.panel.start_picking("headers")
+        self.click(50, 0)
+        self.assertEqual(self.panel.headers, [])
+        self.assertEqual(self.panel.status.text(), "La cabecera está cerrada. Usa una línea abierta.")
+
+    def test_selection_keeps_the_error_of_a_removed_headland_visible(self):
+        first = self.layer("Norte", "LineString", "LINESTRING (0 0,100 0)")
+        second = self.layer("Sur", "LineString", "LINESTRING (0 -100,100 -100)")
+        self.canvas.setLayers([first, second])
+        self.canvas.setExtent(QgsRectangle(-50, -150, 150, 50))
+        self.panel.start_picking("headers")
+        self.click(50, 0)
+        self.assertEqual(self.panel.status.text(), "1 cabeceras · 0 pasadas")
+        self.project.removeMapLayer(first.id())
+        self.canvas.setLayers([second])
+        self.click(50, -100)
+        self.assertEqual(len(self.panel.headers), 2)
+        self.assertIn("ya no está en el proyecto", self.panel.status.text())
+
+    def test_run_reports_a_reprojection_error(self):
+        self.panel.references, self.panel.directions, self.panel.visits = [None], [False], [0]
+        self.panel.profiles = replace(self.panel.profiles, active=CASE_IH)
+        with patch.object(self.panel, "_headers", side_effect=QgsCsException("fallo de reproyección")):
+            self.panel.run()
+        self.assertEqual(self.panel.status.text(), "fallo de reproyección")
+        self.assertIsNone(self.panel.task)
+
+    def test_calculation_failure_is_logged_with_its_traceback(self):
+        task = GenerationTask((), (), DEFAULT_SETTINGS, None, None, None)
+        with (patch("qbotahelp.qgis_io.generate", side_effect=KeyError("dato")),
+              patch("qbotahelp.qgis_io.QgsMessageLog") as log):
+            self.assertFalse(task.run())
+        self.assertEqual(task.error, "'dato'")
+        self.assertIn("Traceback", log.logMessage.call_args.args[0])
 
     def test_generic_layer_picks_separate_passes_even_after_rename(self):
         headers = self.layer("CABECERA", "LineString", "LINESTRING (-20 0,100 0)")
@@ -334,7 +375,7 @@ class PluginTest(unittest.TestCase):
         self.panel.start_picking("start")
         self.click(0, -148)
         self.configure(minimum=10, width=4)
-        self.panel.mode.setCurrentText("Lazo")
+        self.panel.mode.setCurrentText("Lazo-Lámpara")
         self.assertFalse(self.panel.adjust_button.isEnabled())
         self.assertFalse(self.panel.area_form.isRowVisible(self.panel.coverage_row))
         self.panel.loop_cut.setValue(8)
@@ -343,7 +384,9 @@ class PluginTest(unittest.TestCase):
         layers = self.results()
         maneuver, = layers["Maniobras"].getFeatures()
         self.assertEqual((maneuver["tipo_salida"], maneuver["recorte_a_m"], maneuver["radio_central_m"]),
-                         ("Lazo", 8, 10))
+                         ("Lazo-Lámpara", 8, 10))
+        self.assertTrue(any(group.name().endswith(" · Lazo-Lámpara")
+                            for group in self.project.layerTreeRoot().findGroups()))
         self.assertEqual(maneuver["recorte_entrada_m"], 8)
         self.assertEqual(maneuver["ubicacion_lazo"], "Final de las pasadas")
         self.assertIsNone(maneuver["hueco_m2"])
@@ -410,7 +453,7 @@ class PluginTest(unittest.TestCase):
         self.assertFalse(flags["pt_BR"].icon().isNull())
         flags["pt_BR"].trigger()
 
-        self.assertEqual(self.panel.mode.currentText(), "Laço")
+        self.assertEqual(self.panel.mode.currentText(), "Laço-Lâmpada")
         self.assertEqual(self.panel.mode.currentData(), "Lazo")
         bota = self.panel.mode.findData("BOTA")
         self.assertEqual(self.panel.mode.itemText(bota), "BOTA · Buscar cobertura total")
@@ -676,7 +719,7 @@ class PluginTest(unittest.TestCase):
                          (0, 0))
 
     def test_machine_presets_are_available_in_the_panel(self):
-        cases = ((JOHN_DEERE, 36.567, 0.5, 0.7, (0.7, 1, 1.2, 1.5)),
+        cases = ((JOHN_DEERE, 36.576, 0.5, 0.7, (0.7, 1, 1.2, 1.5)),
                  (JOHN_DEERE_30, 30, 0.5, 0.7, (0.7, 1, 1.2, 1.5)),
                  (CASE_IH, 30, 0.8, 1.1, (1.1, 1.1, 1.5, 1.5)))
         for name, width, minimum_spacing, turn_spacing, fillet_spacings in cases:

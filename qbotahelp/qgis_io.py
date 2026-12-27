@@ -2,6 +2,7 @@
 
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field, replace
+from traceback import format_exc
 
 from qgis.core import (
     Qgis,
@@ -16,6 +17,7 @@ from qgis.core import (
     QgsLabelLineSettings,
     QgsLineSymbol,
     QgsMarkerSymbol,
+    QgsMessageLog,
     QgsPalLayerSettings,
     QgsPointXY,
     QgsProject,
@@ -311,6 +313,7 @@ class GenerationTask(QgsTask):
             return False
         except Exception as error:  # noqa: BLE001 - Python exceptions cannot escape a QgsTask.
             self.error = str(error)
+            QgsMessageLog.logMessage(format_exc(), "QBotaHelp", Qgis.MessageLevel.Critical)
             return False
 
     def finished(self, successful):
@@ -468,9 +471,9 @@ def publish(result, machine, mode, crs):
                 maneuver.variable_radius, round(maneuver.length, 3),
                 round(maneuver.departure_angle, 3), round(maneuver.arrival_angle, 3),
                 maneuver.fillet_radius,
-                tr("Lazo") if loop else tr("Trazado existente") if maneuver.source_reused else
+                tr("Lazo-Lámpara") if loop else tr("Trazado existente") if maneuver.source_reused else
                 ("BOTA3" if maneuver.fixed_radius is not None else "BOTAFILLET"),
-                tr("Lazo") if loop else tr("Trazado existente") if maneuver.source_reused else
+                tr("Lazo-Lámpara") if loop else tr("Trazado existente") if maneuver.source_reused else
                 ("BOTA3" if maneuver.variable_radius is not None else "BOTAFILLET"),
                 maneuver.departure_fillet, maneuver.arrival_fillet,
                 coverage.percent if coverage else None, coverage.gap_area if coverage else None,
@@ -534,7 +537,8 @@ def publish(result, machine, mode, crs):
 
     project = QgsProject.instance()
     root = project.layerTreeRoot()
-    base_name = f"QBotaHelp · {machine} · {tr(mode)}"
+    mode_label = tr("Lazo-Lámpara" if mode == "Lazo" else mode)
+    base_name = f"QBotaHelp · {machine} · {mode_label}"
     existing_names = {group.name() for group in root.findGroups()}
     name = base_name
     number = 2

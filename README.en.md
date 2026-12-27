@@ -12,7 +12,7 @@ Mark the field passes and headlands on the map. QBotaHelp draws an editable rout
 | --- | --- |
 | **Simple** | Tangent turns along the headland using the machine profile's minimum turning radius and fillet radii. |
 | **BOTA · Aim for full coverage** | Aims to cover the entire turn area. It tries BOTAFILLET first, uses BOTA3 when needed, and reports any remaining gaps. |
-| **Loop** | Offsets the turn to one side and joins the passes tangentially. Set the opening on each side and choose whether the loop touches the headland or starts at the ends of the passes. |
+| **Bulb loop** | Offsets the turn to one side and joins the passes tangentially. Set the opening on each side and choose whether the loop touches the headland or starts at the ends of the passes. |
 
 **Manual connection** connects one pass to a headland using BOTAFILLET or BOTA3. Under **Preferences**, you can save separate machine profiles with their radii, working widths, and maximum spacing between vertices.
 
@@ -20,7 +20,7 @@ Mark the field passes and headlands on the map. QBotaHelp draws an editable rout
 
 | Profile | Working width | Min. vertex spacing | Max. spacing on the BOTA3 main arc |
 | --- | --- | --- | --- |
-| PV John Deere 36,576M | 36.567 m | 0.5 m | 0.7 m |
+| PV John Deere 36,576M | 36.576 m | 0.5 m | 0.7 m |
 | PV John Deere 30M | 30 m | 0.5 m | 0.7 m |
 | PV CaseIH 30M | 30 m | 0.8 m | 1.1 m |
 
@@ -39,7 +39,7 @@ Open the flag menu in **Preferences** (**Preferencias** in Spanish) and select *
 ## Generate a route
 
 1. Open a project with field passes and headlands. Use a projected coordinate reference system (CRS) in metres. You can select lines from any vector line layer, regardless of its name.
-2. Click **Select headlands**, then select the lines where the machine can turn.
+2. Click **Select headlands**, then select the lines where the machine can turn. Each headland must be an open line.
 3. Click **Select passes**, then select the passes in working order. Drag across several passes to select them together, or select a pass again if the machine needs to traverse it more than once.
 4. Check the pass numbers and proposed travel direction. Use **Set start** to choose the starting endpoint.
 5. Choose a machine profile and turn mode, then click **Generate route**.

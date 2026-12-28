@@ -105,6 +105,10 @@ TRANSLATIONS = {
         "See the reasons in the QGIS log, QBotaHelp tab.",
     "Giros con recorte largo: {count}. Consulta la capa Recortes largos.":
         "Turns with a long setback: {count}. See the Long setbacks layer.",
+    "Avanzado": "Advanced",
+    "Avanzado (modificado)": "Advanced (modified)",
+    "Forma del giro, recorte y aberturas. Los valores se aplican aunque la sección esté cerrada.":
+        "Turn shape, setback and openings. The values apply even when the section is closed.",
     "Forma del giro": "Turn shape",
     "Usa la U si cabe entre las pasadas. Si no cabe, usa el lazo. Sobre la cabecera, la U sigue su trazado.":
         "Uses a U-turn if it fits between the passes. Otherwise, uses the loop. On the headland, the U-turn follows its path.",

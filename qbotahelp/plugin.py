@@ -73,6 +73,8 @@ from .qgis_io import (
     swipe_passages,
 )
 
+LOOP_CUT = 0.5
+
 
 class Picker(QgsMapToolIdentify):
     def __init__(self, panel):
@@ -215,6 +217,7 @@ class Panel(QDockWidget):
             "Busca el 100 % de cobertura en la zona de cada giro. Prueba BOTAFILLET y recurre a BOTA3 si hace falta.",
         )
         self._option(self.mode, "Lazo-Lámpara", "Lazo")
+        self.mode.setCurrentIndex(self.mode.findData("BOTA"))
         self._row(form, "Tipo de maniobra", self.mode)
         self.turn_fallback = QCheckBox()
         self._text(self.turn_fallback.setText, "Usar U o lazo si no cabe")
@@ -222,23 +225,29 @@ class Panel(QDockWidget):
                    "Si un giro Simple no cabe, prueba la U y después el lazo sobre la cabecera, con el menor recorte posible.")
         self.turn_fallback.setChecked(True)
         form.addRow(self.turn_fallback)
+        self.loop_position = QComboBox()
+        self._option(self.loop_position, "Final de las pasadas", False)
+        self._option(self.loop_position, "Sobre la cabecera", True,
+                     "Aumenta el recorte si hace falta apoyar la cabeza del lazo en la cabecera.")
+        self._row(form, "Ubicación del lazo", self.loop_position)
+        self.loop_straight = number_field(0)
+        self._text(self.loop_straight.setToolTip,
+                   "Tramo recto para levantar la sembradora, alinearla y volver a bajarla.")
+        self._row(form, "Recta antes y después (m)", self.loop_straight)
+        self.advanced = QToolButton()
+        self.advanced.setCheckable(True)
+        self.advanced.setAutoRaise(True)
+        self.advanced.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self._text(self.advanced.setToolTip, "Forma del giro, recorte y aberturas. Los valores se aplican aunque la sección esté cerrada.")
+        form.addRow(self.advanced)
         self.loop_shape = QComboBox()
         self._option(self.loop_shape, "Automática", "auto", "Usa la U si cabe entre las pasadas. Si no cabe, usa el lazo. "
                      "Sobre la cabecera, la U sigue su trazado.")
         self._option(self.loop_shape, "U", "u", "Requiere una separación entre pasadas de al menos dos radios de giro.")
         self._option(self.loop_shape, "Lazo-Lámpara", "loop")
         self._row(form, "Forma del giro", self.loop_shape)
-        self.loop_position = QComboBox()
-        self._option(self.loop_position, "Final de las pasadas", False)
-        self._option(self.loop_position, "Sobre la cabecera", True,
-                     "Aumenta el recorte si hace falta apoyar la cabeza del lazo en la cabecera.")
-        self._row(form, "Ubicación del lazo", self.loop_position)
-        self.loop_cut = number_field(0.5)
+        self.loop_cut = number_field(LOOP_CUT)
         form.addRow(QLabel(), self.loop_cut)
-        self.loop_straight = number_field(0)
-        self._text(self.loop_straight.setToolTip,
-                   "Tramo recto para levantar la sembradora, alinearla y volver a bajarla.")
-        self._row(form, "Recta antes y después (m)", self.loop_straight)
         self.opening = QComboBox()
         self._option(self.opening, "Automática", "auto")
         self._option(self.opening, "Desde las pasadas", "passes")
@@ -345,6 +354,8 @@ class Panel(QDockWidget):
         self.loop_position.currentIndexChanged.connect(self._sync_controls)
         self.opening.currentIndexChanged.connect(self._sync_controls)
         self.loop_shape.currentIndexChanged.connect(self._sync_controls)
+        self.loop_cut.valueChanged.connect(self._sync_controls)
+        self.advanced.toggled.connect(self._sync_controls)
         self.pattern.currentIndexChanged.connect(self.refresh)
         self.stride.valueChanged.connect(self.refresh)
         self._sync_controls()
@@ -878,10 +889,18 @@ class Panel(QDockWidget):
         mode = self.mode.currentData()
         loop = mode == "Lazo"
         opening = self.opening.currentData()
-        openings = loop and self.loop_shape.currentData() != "u"
+        shape = self.loop_shape.currentData()
+        expanded = self.advanced.isChecked()
+        openings = loop and expanded and shape != "u"
         custom = openings and opening != "auto"
-        for widget in (self.loop_shape, self.loop_position, self.loop_cut, self.loop_straight):
+        for widget in (self.loop_position, self.loop_straight, self.advanced):
             self.maneuver_form.setRowVisible(widget, loop)
+        for widget in (self.loop_shape, self.loop_cut):
+            self.maneuver_form.setRowVisible(widget, loop and expanded)
+        # A closed section still applies its values, so its title tells when they are not the defaults.
+        changed = shape != "auto" or self.loop_cut.value() != LOOP_CUT or opening != "auto"
+        self.advanced.setText(tr("Avanzado (modificado)" if changed else "Avanzado"))
+        self.advanced.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
         self.maneuver_form.setRowVisible(self.opening, openings)
         supported = self.loop_position.currentData()
         self.maneuver_form.setRowVisible(self.turn_fallback, mode == "Simple")

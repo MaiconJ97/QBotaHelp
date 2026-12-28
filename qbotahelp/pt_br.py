@@ -105,6 +105,10 @@ TRANSLATIONS = {
         "Consulte os motivos no registro do QGIS, aba QBotaHelp.",
     "Giros con recorte largo: {count}. Consulta la capa Recortes largos.":
         "Manobras com recuo longo: {count}. Consulte a camada Recuos longos.",
+    "Avanzado": "Avançado",
+    "Avanzado (modificado)": "Avançado (modificado)",
+    "Forma del giro, recorte y aberturas. Los valores se aplican aunque la sección esté cerrada.":
+        "Forma da manobra, recuo e aberturas. Os valores são aplicados mesmo com a seção fechada.",
     "Forma del giro": "Forma da manobra",
     "Usa la U si cabe entre las pasadas. Si no cabe, usa el lazo. Sobre la cabecera, la U sigue su trazado.":
         "Usa o U se couber entre as passadas. Se não couber, usa o laço. Sobre a cabeceira, o U segue o traçado dela.",

@@ -111,6 +111,9 @@ class PluginTest(unittest.TestCase):
         self.iface.window.show()
         self.plugin.action.trigger()
         self.panel = self.plugin.panel
+        self.initial_mode = self.panel.mode.currentData()
+        # Most tests exercise Simple, which needs no working width.
+        self.panel.mode.setCurrentIndex(self.panel.mode.findData("Simple"))
         self.canvas = self.iface.canvas
         self.canvas.setDestinationCrs(self.project.crs())
 
@@ -366,6 +369,12 @@ class PluginTest(unittest.TestCase):
         source_ids[1], source_ids[2] = source_ids[2], source_ids[1]
         self.assertEqual([ref.identifier for ref in self.panel.references], source_ids)
 
+    def test_panel_starts_in_bota_with_automatic_loop_options(self):
+        self.assertEqual(self.initial_mode, "BOTA")
+        self.assertEqual(self.panel.loop_shape.currentData(), "auto")
+        self.assertEqual(self.panel.opening.currentData(), "auto")
+        self.assertFalse(self.panel.advanced.isChecked())
+
     def test_turn_shape_controls_follow_the_selected_shape(self):
         form = self.panel.maneuver_form
         self.assertFalse(form.isRowVisible(self.panel.loop_shape))
@@ -373,14 +382,25 @@ class PluginTest(unittest.TestCase):
         self.assertTrue(self.panel.turn_fallback.isChecked())
         self.panel.mode.setCurrentIndex(self.panel.mode.findData("Lazo"))
         self.assertEqual(self.panel.loop_shape.currentData(), "auto")
-        self.panel.opening.setCurrentIndex(self.panel.opening.findData("passes"))
         self.assertTrue(form.isRowVisible(self.panel.loop_straight))
+        for widget in (self.panel.loop_shape, self.panel.loop_cut, self.panel.opening):
+            self.assertFalse(form.isRowVisible(widget))
+        self.assertEqual(self.panel.advanced.text(), "Avanzado")
+        self.panel.opening.setCurrentIndex(self.panel.opening.findData("passes"))
+        self.assertEqual(self.panel.advanced.text(), "Avanzado (modificado)")
+        self.assertFalse(form.isRowVisible(self.panel.loop_entry))
+        self.panel.advanced.click()
+        self.assertTrue(form.isRowVisible(self.panel.loop_shape))
+        self.assertTrue(form.isRowVisible(self.panel.loop_cut))
         self.assertTrue(form.isRowVisible(self.panel.loop_entry))
         self.assertFalse(form.isRowVisible(self.panel.turn_fallback))
         self.panel.loop_position.setCurrentIndex(self.panel.loop_position.findData(True))
         self.panel.loop_shape.setCurrentIndex(self.panel.loop_shape.findData("u"))
         self.assertFalse(form.isRowVisible(self.panel.opening))
         self.assertFalse(form.isRowVisible(self.panel.loop_entry))
+        self.panel.mode.setCurrentIndex(self.panel.mode.findData("Simple"))
+        for widget in (self.panel.advanced, self.panel.loop_shape, self.panel.loop_cut):
+            self.assertFalse(form.isRowVisible(widget))
 
     def test_missing_and_long_turns_are_logged_with_their_reason(self):
         passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),

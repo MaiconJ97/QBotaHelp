@@ -339,6 +339,188 @@ class PlannerTest(unittest.TestCase):
         exit_tangent = (end_arc.end - end_arc.center).left() * (end_arc.direction / end_arc.radius)
         self.assertAlmostEqual(exit_tangent.dot(last.heading(0, False)), 1)
 
+    def seeding_turn(self, width, *, slope=0.0, **options):
+        """Turn to the right between two parallel passes with an 8 m radius."""
+        header = Line((Point(-200, -200 * slope), Point(200, 200 * slope)))
+        passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),
+                    Passage("b", Line((Point(width, width * slope), Point(width, -150))), False))
+        settings = Settings("Lazo", 8, 1, loop_openings_by_headland=True, **options)
+        result = generate(passages, [("cabecera", header)], settings)
+        return result.maneuvers[0], result.reasons[0], header
+
+    def test_seeding_turn_uses_a_u_only_if_two_radii_fit(self):
+        for on_headland in (False, True):
+            for width in (4, 9, 15.9, 16, 20):
+                with self.subTest(width=width, on_headland=on_headland):
+                    turn, _, _ = self.seeding_turn(width, loop_shape="auto", loop_on_headland=on_headland)
+                    follows = on_headland and width >= 16
+                    self.assertEqual(turn.loop is None, follows)
+                    self.assertEqual(follows or turn.loop.u_turn, width >= 16)
+                    if width >= 16:
+                        # A turn along the headland is measured on its vertices, slightly inside the arcs.
+                        self.assertAlmostEqual(turn.length, math.pi * 8 + width - 16, delta=0.01 if follows else 1e-6)
+                    forced, reason, _ = self.seeding_turn(width, loop_shape="u", loop_on_headland=on_headland)
+                    self.assertEqual((forced is None, reason), (width < 16, "u_inviable" if width < 16 else ""))
+                    loop, _, _ = self.seeding_turn(width, loop_shape="loop", loop_on_headland=on_headland)
+                    self.assertFalse(loop.loop.u_turn)
+
+    def test_u_turn_on_the_headland_touches_it_without_crossing(self):
+        for slope in (0.0, 0.6, -0.6):
+            for verify in (False, True):
+                with self.subTest(slope=slope, verify=verify):
+                    turn, _, header = self.seeding_turn(20, slope=slope, loop_shape="u", loop_on_headland=True,
+                                                        minimum_vertex_spacing=0.3, verify_vertices=verify)
+                    self.assertAlmostEqual(max(point.y - slope * point.x for point in turn.points), 0, places=6)
+                    self.assertLess(as_geometry(turn.points).distance(as_geometry(header.points)), 0.001)
+
+    def test_turns_on_a_slanted_headland_cut_each_pass_separately(self):
+        for slope in (0.8, -0.8):
+            with self.subTest(slope=slope):
+                turn, _, _ = self.seeding_turn(20, slope=slope, loop_shape="loop", loop_on_headland=True)
+                self.assertGreater(abs(turn.from_trim - turn.to_trim), 5)
+                # The crown joins both passes without a long straight in between.
+                self.assertAlmostEqual(turn.length, sum(arc.radius * arc.sweep for arc in turn.loop.arcs), places=6)
+
+        header = Line((Point(-200, 0), Point(0, 0), Point(12, 4), Point(24, 40), Point(200, 40)))
+        passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),
+                    Passage("b", Line((Point(24, 40), Point(24, -150))), False))
+        settings = Settings("Lazo", 8, 1, width=24, loop_shape="u", loop_on_headland=True)
+        turn = generate(passages, [("cabecera", header)], settings).maneuvers[0]
+        self.assertLess(turn.from_trim, 10)
+        self.assertGreater(turn.to_trim, 40)
+        self.assertLess(as_geometry(turn.points).distance(as_geometry(header.points)), 0.001)
+
+    def test_turns_on_the_headland_use_the_smallest_total_cut(self):
+        turn, _, _ = self.seeding_turn(20, loop_shape="u", loop_on_headland=True)
+        self.assertAlmostEqual(turn.from_trim, 8, places=2)
+        self.assertAlmostEqual(turn.to_trim, 8, places=2)
+        for width, equal_cuts in ((6, 39.2), (12, 31.5)):
+            for verify in (False, True):
+                with self.subTest(width=width, verify=verify):
+                    turn, _, _ = self.seeding_turn(width, loop_shape="loop", loop_on_headland=True,
+                                                   vertex_spacing=1.5, minimum_vertex_spacing=0.5, verify_vertices=verify)
+                    self.assertLess(turn.from_trim + turn.to_trim, equal_cuts)
+                    self.assertGreaterEqual(min(arc.radius * arc.sweep for arc in turn.loop.arcs), 0.5)
+                    self.assertFalse(turn.vertex_reasons)
+
+    def test_wide_seeding_turn_follows_a_curved_headland(self):
+        curve = Line(Point(x, 25 - x * x / 100) for x in range(-100, 101, 4))
+        for shape in ("auto", "u"):
+            for straight in (0, 5):
+                with self.subTest(shape=shape, straight=straight):
+                    passages = (Passage("a", Line((Point(-20, -150), Point(-20, 21))), False),
+                                Passage("b", Line((Point(20, 21), Point(20, -150))), False))
+                    settings = Settings("Lazo", 8, 1, width=40, loop_shape=shape, loop_on_headland=True,
+                                        loop_straight=straight, vertex_spacing=1.5, minimum_vertex_spacing=0.5,
+                                        verify_vertices=True)
+                    turn = generate(passages, [("cabecera", curve)], settings).maneuvers[0]
+                    first, *_, last = turn.vertex_arcs
+                    self.assertEqual((first.arc.radius, last.arc.radius), (8, 8))
+                    start = turn.points.index(min(turn.points, key=lambda p: (p - first.arc.end).norm()))
+                    end = turn.points.index(min(turn.points, key=lambda p: (p - last.arc.start).norm()))
+                    self.assertGreater(end - start, 5)
+                    self.assertLess(max(curve.locate(point)[1] for point in turn.points[start:end + 1]), 0.1)
+
+    def test_direct_turn_is_preferred_to_a_long_way_around(self):
+        header = Line((Point(-200, 0), Point(4, 0), Point(4, 60), Point(26, 60), Point(26, 0), Point(200, 0)))
+        passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),
+                    Passage("b", Line((Point(30, 0), Point(30, -150))), False))
+        turn = generate(passages, [("cabecera", header)],
+                        Settings("Lazo", 2, 1, width=30, loop_shape="auto", loop_on_headland=True)).maneuvers[0]
+        self.assertLess(turn.length, 60)
+
+    def test_edge_nearly_parallel_to_the_passes(self):
+        for shape in ("u", "loop"):
+            with self.subTest(shape=shape):
+                turn, reason, _ = self.seeding_turn(20, slope=6, loop_shape=shape, loop_on_headland=True)
+                self.assertEqual((turn, reason), (None, "borde_paralelo"))
+        # The automatic shape follows the headland instead of cutting away one pass.
+        turn, _, _ = self.seeding_turn(20, slope=6, loop_shape="auto", loop_on_headland=True, loop_straight=5)
+        self.assertIsNone(turn.loop)
+        self.assertGreater(min(turn.from_trim, turn.to_trim), 5)
+
+    def test_long_cut_is_solved_and_reported(self):
+        header = Line((Point(-200, -800), Point(200, 800)))
+        passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),
+                    Passage("b", Line((Point(12, 48), Point(12, -150))), False))
+        settings = Settings("Lazo", 8, 1, width=12, loop_shape="auto", loop_on_headland=True)
+        result = generate(passages, [("cabecera", header)], settings)
+        self.assertGreater(result.maneuvers[0].to_trim, settings.long_cut)
+        self.assertEqual(result.long_cuts, (0,))
+        self.assertEqual(result.pending, (None,))
+
+    def test_simple_falls_back_to_a_loop_if_the_passes_are_too_close(self):
+        header = Line((Point(-200, 0), Point(200, 0)))
+        lines = [Line((Point(x, -150), Point(x, 0))) for x in (0, 12, 30)]
+        passages = tuple(Passage(str(i), line, bool(i % 2)) for i, line in enumerate(lines))
+        settings = Settings("Simple", 8, 1, width=12)
+        strict = generate(passages[:2], [("cabecera", header)], settings)
+        self.assertEqual(strict.reasons, ("giro_inviable",))
+        self.assertAlmostEqual(strict.pending[0].separation, 12)
+        self.assertEqual(strict.pending[0].required_separation, 16)
+        result = generate(passages[:2], [("cabecera", header)], replace(settings, turn_fallback=True))
+        self.assertIsNotNone(result.maneuvers[0].loop)
+        self.assertTrue(result.maneuvers[0].loop_on_headland)
+        wide = (passages[0], Passage("c", lines[2], True))
+        self.assertEqual(generate(wide, [("cabecera", header)], replace(settings, turn_fallback=True)).maneuvers,
+                         generate(wide, [("cabecera", header)], settings).maneuvers)
+
+    def test_simple_uses_the_minimum_radius_if_the_band_radii_do_not_fit_together(self):
+        for slope in (0, 0.2, 0.6, 1.5):
+            for spacing in (16.5, 18, 22):
+                with self.subTest(slope=slope, spacing=spacing):
+                    header = Line((Point(-200, -200 * slope), Point(200, 200 * slope)))
+                    passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),
+                                Passage("b", Line((Point(spacing, spacing * slope), Point(spacing, -150))), False))
+                    turn = generate(passages, [("cabecera", header)], Settings("Simple", 8, 1)).maneuvers[0]
+                    self.assertIsNotNone(turn)
+                    self.assertGreaterEqual(min(turn.departure_fillet, turn.arrival_fillet), 8)
+
+    def test_loop_does_not_cross_another_headland_at_a_corner(self):
+        top = "norte", Line((Point(-200, 0), Point(200, 0)))
+        passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),
+                    Passage("b", Line((Point(6, 0), Point(6, -150))), False))
+        settings = Settings("Lazo", 8, 1, loop_shape="loop", loop_on_headland=True)
+        for x in (12, 16):
+            with self.subTest(x=x):
+                side = "este", Line((Point(x, -4), Point(x, -200)))
+                free = generate(passages, [top], settings).maneuvers[0]
+                turn = generate(passages, [top, side], settings).maneuvers[0]
+                self.assertIsNotNone(free)
+                if turn is not None:
+                    self.assertFalse(as_geometry(turn.points).crosses(as_geometry(side[1].points)))
+        # With a headland on each side there is no room for the loop.
+        sides = [(name, Line((Point(x, -1), Point(x, -200)))) for name, x in (("oeste", -1), ("este", 7))]
+        result = generate(passages, [top, *sides], settings)
+        self.assertEqual(result.reasons, ("cruza_cabecera",))
+
+    def test_short_loop_arcs_keep_the_minimum_vertex_spacing(self):
+        header = Line((Point(-200, -300), Point(200, 300)))
+        passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),
+                    Passage("b", Line((Point(12, 18), Point(12, -150))), False))
+        for lag in (0, 4, 6, 7, 8, 9, 12, 18):
+            with self.subTest(lag=lag):
+                last = Passage("b", Line((Point(12, lag), Point(12, -150))), False)
+                header = Line((Point(-200, -200 * lag / 12), Point(200, 200 * lag / 12)))
+                turn = generate((passages[0], last), [("cabecera", header)],
+                                Settings("Lazo", 8, 1, vertex_spacing=1.5, minimum_vertex_spacing=0.5, loop_straight=5,
+                                         verify_vertices=True)).maneuvers[0]
+                self.assertNotIn("Separación menor que la mínima", turn.vertex_reasons)
+
+    def test_seeding_straights_surround_the_u_and_the_loop(self):
+        for shape in ("u", "loop"):
+            for on_headland in (False, True):
+                with self.subTest(shape=shape, on_headland=on_headland):
+                    plain, _, _ = self.seeding_turn(20, loop_shape=shape, loop_on_headland=on_headland)
+                    turn, _, _ = self.seeding_turn(20, loop_shape=shape, loop_on_headland=on_headland, loop_straight=6)
+                    self.assertAlmostEqual(turn.length, plain.length + 12, places=5)
+                    self.assertAlmostEqual(turn.from_trim - plain.from_trim, 6 if on_headland else 0, places=5)
+                    path = Line(turn.points)
+                    for station, arriving in ((5.9, True), (path.length - 5.9, False)):
+                        self.assertAlmostEqual(abs(path.heading(station, arriving).y), 1, places=6)
+                    rise = max(p.y for p in turn.points) - max(p.y for p in plain.points)
+                    self.assertAlmostEqual(rise, 0 if on_headland else 6, places=2)
+
     def test_missing_first_jump_keeps_the_second_pass_and_direction(self):
         passages = [Passage("1", self.a, True), Passage("6", self.c), Passage("2", self.b)]
         result = generate(passages, [self.bottom], self.simple)

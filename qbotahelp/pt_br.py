@@ -56,6 +56,68 @@ TRANSLATIONS = {
         "Crie perfis e ajuste os raios, a largura de trabalho e o espaçamento entre vértices.",
     "Maniobras": "Manobras",
     "Simple": "Simples",
+    "U": "U",
+    "Sigue la cabecera": "Segue a cabeceira",
+    "El giro no cabe aunque se recorten mucho las pasadas":
+        "A manobra não cabe mesmo com um recuo grande das passadas",
+    "El borde es casi paralelo a las pasadas":
+        "A borda é quase paralela às passadas",
+    "El giro cruza una de las dos pasadas": "A manobra cruza uma das duas passadas",
+    "El giro cruza otra cabecera seleccionada":
+        "A manobra cruza outra cabeceira selecionada",
+    "Marca una cabecera que una los extremos de las dos pasadas, o une las cabeceras en la esquina.":
+        "Marque uma cabeceira que ligue as extremidades das duas passadas ou una as cabeceiras no canto.",
+    "Deja seleccionada una sola cabecera entre las dos pasadas.":
+        "Deixe selecionada só uma cabeceira entre as duas passadas.",
+    "Cambia el orden de las pasadas o resuelve este giro con QBotaHelp manual.":
+        "Mude a ordem das passadas ou resolva esta manobra com Conexão manual.",
+    "Une las cabeceras en la esquina o resuelve este giro con QBotaHelp manual.":
+        "Una as cabeceiras no canto ou resolva esta manobra com Conexão manual.",
+    "Salta pasadas o elige la forma de giro Automática.":
+        "Pule passadas ou escolha a forma da manobra Automática.",
+    "Suaviza la cabecera en este punto o aumenta la tolerancia.":
+        "Suavize a cabeceira neste ponto ou aumente a tolerância.",
+    "Cambia el ajuste de este empalme o vuelve a Automático.":
+        "Mude o ajuste desta conexão ou volte para Automático.",
+    "Amplía el límite de circulación o reduce el radio de giro.":
+        "Amplie o limite de circulação ou reduza o raio de giro.",
+    "La pasada es demasiado corta para los dos giros. Cambia el orden o quítala.":
+        "A passada é curta demais para as duas manobras. Mude a ordem ou remova-a.",
+    "Salta pasadas para separarlas, reduce el radio de giro o usa QBotaHelp manual.":
+        "Pule passadas para separá-las, reduza o raio de giro ou use Conexão manual.",
+    "Intentos: {attempts}.":
+        "Tentativas: {attempts}.",
+    "Separación entre pasadas: {separation:.1f} m. Desfase entre sus extremos: {offset:.1f} m. Ángulo con el borde: {angle:.0f}°.":
+        "Distância entre passadas: {separation:.1f} m. Defasagem entre as extremidades: {offset:.1f} m. Ângulo com a borda: {angle:.0f}°.",
+    "Simple y la U necesitan al menos {required:.1f} m entre pasadas.":
+        "Simples e o U precisam de pelo menos {required:.1f} m entre passadas.",
+    "{context} · Salto {first} → {last} pendiente en X {x:.2f}, Y {y:.2f} ({crs}). Motivo: {reason}. {detail}":
+        "{context} · Transição {first} → {last} pendente em X {x:.2f}, Y {y:.2f} ({crs}). Motivo: {reason}. {detail}",
+    "{context} · Salto {first} → {last}: el giro cabe con un recorte largo, de {departure:.1f} m en la pasada {first} y {arrival:.1f} m en la pasada {last}.":
+        "{context} · Transição {first} → {last}: a manobra cabe com um recuo longo, de {departure:.1f} m na passada {first} e {arrival:.1f} m na passada {last}.",
+    "Recortes largos":
+        "Recuos longos",
+    "Usar U o lazo si no cabe":
+        "Usar U ou laço se não couber",
+    "Si un giro Simple no cabe, prueba la U y después el lazo sobre la cabecera, con el menor recorte posible.":
+        "Se uma manobra Simples não couber, tenta o U e depois o laço sobre a cabeceira, com o menor recuo possível.",
+    "Consulta los motivos en el registro de QGIS, pestaña QBotaHelp.":
+        "Consulte os motivos no registro do QGIS, aba QBotaHelp.",
+    "Giros con recorte largo: {count}. Consulta la capa Recortes largos.":
+        "Manobras com recuo longo: {count}. Consulte a camada Recuos longos.",
+    "Forma del giro": "Forma da manobra",
+    "Usa la U si cabe entre las pasadas. Si no cabe, usa el lazo. Sobre la cabecera, la U sigue su trazado.":
+        "Usa o U se couber entre as passadas. Se não couber, usa o laço. Sobre a cabeceira, o U segue o traçado dela.",
+    "Requiere una separación entre pasadas de al menos dos radios de giro.":
+        "Exige uma distância entre passadas de pelo menos dois raios de giro.",
+    "Recta antes y después (m)": "Reta antes e depois (m)",
+    "Tramo recto para levantar la sembradora, alinearla y volver a bajarla.":
+        "Trecho reto para levantar a semeadora, alinhá-la e baixá-la novamente.",
+    "La U no cabe entre estas pasadas. Salta pasadas o usa Lazo-Lámpara":
+        "O U não cabe entre estas passadas. Pule passadas ou use Laço-Lâmpada",
+    "Elige la forma de giro Automática, U o Lazo-Lámpara.": "Escolha a forma Automática, U ou Laço-Lâmpada.",
+    "La recta antes y después del giro debe ser positiva o cero.":
+        "A reta antes e depois da manobra deve ser positiva ou zero.",
     "Lazo-Lámpara": "Laço-Lâmpada",
     "Empalmes con BOTAFILLET.": "Conexões com BOTAFILLET.",
     "BOTA · Buscar cobertura total": "BOTA · Buscar cobertura total",
@@ -321,6 +383,8 @@ TRANSLATIONS = {
 FIELD_ALIASES = {
     "vertices_fuera_rango": "Espaçamentos fora da faixa",
     "motivo_vertices": "Observações sobre os vértices",
+    "recorte_salida_m": "Recuo da saída (m)",
+    "detalle": "Detalhe",
     "ajuste_cabecera_m": "Ajuste na cabeceira (m)",
     "angulo": "Ângulo (°)",
     "angulo_entrada": "Ângulo de entrada (°)",

@@ -10,9 +10,9 @@ Marca las pasadas y las cabeceras en el mapa. QBotaHelp genera un recorrido edit
 
 | Modo | Qué genera |
 | --- | --- |
-| **Simple** | Giros tangentes sobre la cabecera con el radio mínimo y los radios de concordancia del perfil. |
+| **Simple** | Giros tangentes sobre la cabecera con el radio mínimo y los radios de concordancia del perfil. Si no cabe, puede usar la U o el lazo. |
 | **BOTA · Buscar cobertura total** | Busca cubrir el 100 % de la zona de cada giro. Prueba BOTAFILLET primero y recurre a BOTA3 si hace falta. El resultado muestra los huecos que quedan. |
-| **Lazo-Lámpara** | Desplaza el giro hacia un lado y lo empalma por tangencia con las pasadas. En **Sobre la cabecera**, coloca el círculo primero y busca por separado cada empalme. Puedes ajustar las aberturas al entrar y al salir de la cabecera, o partir de los extremos de las pasadas. |
+| **Lazo-Lámpara** | Desplaza el giro hacia un lado y lo empalma por tangencia con las pasadas. En **Sobre la cabecera**, coloca el círculo primero y busca por separado cada empalme. Puedes ajustar las aberturas al entrar y al salir de la cabecera, o partir de los extremos de las pasadas. En **Forma del giro** puedes elegir la U, el lazo o la opción automática, que usa la U cuando cabe entre las pasadas. También puedes agregar una recta antes y después del giro para alinear la sembradora. Sobre la cabecera busca el menor recorte posible, y la U entra tangente a la cabecera y sigue su trazado. |
 
 **QBotaHelp manual** conecta una sola pasada con la cabecera mediante BOTAFILLET o BOTA3.
 

@@ -56,6 +56,68 @@ TRANSLATIONS = {
         "Create profiles and set turning radii, working width and vertex spacing.",
     "Maniobras": "Turns",
     "Simple": "Simple",
+    "U": "U",
+    "Sigue la cabecera": "Follows the headland",
+    "El giro no cabe aunque se recorten mucho las pasadas":
+        "The turn does not fit even with a long setback on the passes",
+    "El borde es casi paralelo a las pasadas":
+        "The field edge runs almost parallel to the passes",
+    "El giro cruza una de las dos pasadas": "The turn crosses one of the two passes",
+    "El giro cruza otra cabecera seleccionada":
+        "The turn crosses another selected headland",
+    "Marca una cabecera que una los extremos de las dos pasadas, o une las cabeceras en la esquina.":
+        "Select a headland that connects the ends of both passes, or join the headlands at the corner.",
+    "Deja seleccionada una sola cabecera entre las dos pasadas.":
+        "Keep only one headland selected between the two passes.",
+    "Cambia el orden de las pasadas o resuelve este giro con QBotaHelp manual.":
+        "Change the pass order or solve this turn with Manual connection.",
+    "Une las cabeceras en la esquina o resuelve este giro con QBotaHelp manual.":
+        "Join the headlands at the corner or solve this turn with Manual connection.",
+    "Salta pasadas o elige la forma de giro Automática.":
+        "Skip passes or set the turn shape to Automatic.",
+    "Suaviza la cabecera en este punto o aumenta la tolerancia.":
+        "Smooth the headland at this point or increase the tolerance.",
+    "Cambia el ajuste de este empalme o vuelve a Automático.":
+        "Change the setting for this junction or return it to Automatic.",
+    "Amplía el límite de circulación o reduce el radio de giro.":
+        "Expand the travel boundary or reduce the turning radius.",
+    "La pasada es demasiado corta para los dos giros. Cambia el orden o quítala.":
+        "The pass is too short for both turns. Change the order or remove it.",
+    "Salta pasadas para separarlas, reduce el radio de giro o usa QBotaHelp manual.":
+        "Skip passes to space them out, reduce the turning radius or use Manual connection.",
+    "Intentos: {attempts}.":
+        "Tried: {attempts}.",
+    "Separación entre pasadas: {separation:.1f} m. Desfase entre sus extremos: {offset:.1f} m. Ángulo con el borde: {angle:.0f}°.":
+        "Pass spacing: {separation:.1f} m. Offset between their ends: {offset:.1f} m. Angle to the edge: {angle:.0f}°.",
+    "Simple y la U necesitan al menos {required:.1f} m entre pasadas.":
+        "Simple and the U-turn need at least {required:.1f} m between passes.",
+    "{context} · Salto {first} → {last} pendiente en X {x:.2f}, Y {y:.2f} ({crs}). Motivo: {reason}. {detail}":
+        "{context} · Transition {first} → {last} pending at X {x:.2f}, Y {y:.2f} ({crs}). Reason: {reason}. {detail}",
+    "{context} · Salto {first} → {last}: el giro cabe con un recorte largo, de {departure:.1f} m en la pasada {first} y {arrival:.1f} m en la pasada {last}.":
+        "{context} · Transition {first} → {last}: the turn fits with a long setback of {departure:.1f} m on pass {first} and {arrival:.1f} m on pass {last}.",
+    "Recortes largos":
+        "Long setbacks",
+    "Usar U o lazo si no cabe":
+        "Use a U-turn or loop if it does not fit",
+    "Si un giro Simple no cabe, prueba la U y después el lazo sobre la cabecera, con el menor recorte posible.":
+        "If a Simple turn does not fit, tries the U-turn and then the loop on the headland with the shortest possible setback.",
+    "Consulta los motivos en el registro de QGIS, pestaña QBotaHelp.":
+        "See the reasons in the QGIS log, QBotaHelp tab.",
+    "Giros con recorte largo: {count}. Consulta la capa Recortes largos.":
+        "Turns with a long setback: {count}. See the Long setbacks layer.",
+    "Forma del giro": "Turn shape",
+    "Usa la U si cabe entre las pasadas. Si no cabe, usa el lazo. Sobre la cabecera, la U sigue su trazado.":
+        "Uses a U-turn if it fits between the passes. Otherwise, uses the loop. On the headland, the U-turn follows its path.",
+    "Requiere una separación entre pasadas de al menos dos radios de giro.":
+        "Requires passes at least two turning radii apart.",
+    "Recta antes y después (m)": "Straight before and after (m)",
+    "Tramo recto para levantar la sembradora, alinearla y volver a bajarla.":
+        "Straight section to raise the seeder, align it and lower it again.",
+    "La U no cabe entre estas pasadas. Salta pasadas o usa Lazo-Lámpara":
+        "The U-turn does not fit between these passes. Skip passes or use Bulb loop",
+    "Elige la forma de giro Automática, U o Lazo-Lámpara.": "Choose the Automatic, U or Bulb loop turn shape.",
+    "La recta antes y después del giro debe ser positiva o cero.":
+        "Set the straight before and after the turn to zero or higher.",
     "Lazo-Lámpara": "Bulb loop",
     "Empalmes con BOTAFILLET.": "Connects passes to headlands with BOTAFILLET.",
     "BOTA · Buscar cobertura total": "BOTA · Aim for full coverage",
@@ -319,6 +381,8 @@ TRANSLATIONS = {
 FIELD_ALIASES = {
     "vertices_fuera_rango": "Vertex spacings out of range",
     "motivo_vertices": "Vertex spacing notes",
+    "recorte_salida_m": "Departure setback (m)",
+    "detalle": "Details",
     "ajuste_cabecera_m": "Headland adjustment (m)",
     "angulo": "Angle (°)",
     "angulo_entrada": "Entry angle (°)",

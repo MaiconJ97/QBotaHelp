@@ -38,7 +38,7 @@ MACHINE_PRESETS = {
                      fillet_bands=_sprayer_bands((1.1, 1.1, 1.5, 1.5))),
 }
 ROUTE_KEYS = {"mode", "loop_cut", "loop_openings", "loop_on_headland", "loop_openings_from_passes",
-              "loop_openings_by_headland", "verify_vertices"}
+              "loop_openings_by_headland", "loop_shape", "loop_straight", "turn_fallback", "verify_vertices"}
 
 
 @dataclass(frozen=True, slots=True)

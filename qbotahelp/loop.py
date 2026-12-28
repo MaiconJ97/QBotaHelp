@@ -18,6 +18,7 @@ class Loop:
     length: float
     passage_openings: tuple[float, float]
     extra_openings: tuple[float, float] | None = None
+    u_turn: bool = False
 
     def openings(self, from_passes, *, by_headland=False):
         if from_passes:
@@ -167,6 +168,31 @@ def _measure(arcs, radius, start, end, right, passage_openings, *, arrival=None)
     return Loop(arcs, radius, max(0.0, -left), right, length + (end - previous).norm(), passage_openings, extra)
 
 
+def find_u_turn(start, heading, end, arrival, radius):
+    """Join two passages turning to one side only, or return None if they are too close.
+
+    Parallel passages need a separation of at least twice the radius.
+    """
+    side = 1 if heading.cross(end - start) > 0 else -1
+    first = start + heading.left() * (radius * side)
+    last = end + arrival.left() * (radius * side)
+    axis = last - first
+    distance = axis.norm()
+    if distance <= EPS:
+        arcs = Arc(first, radius, start, end, side),
+    else:
+        normal = axis.left() * (-side * radius / distance)
+        arcs = Arc(first, radius, start, first + normal, side), Arc(last, radius, last + normal, end, side)
+        arcs = tuple(arc for arc in arcs if (arc.end - arc.start).norm() > EPS)
+    turn = (side * atan2(heading.cross(arrival), heading.dot(arrival))) % tau
+    # Centres in the wrong order add a full circle to the change of heading.
+    if not arcs or abs(sum(arc.sweep for arc in arcs) - turn) > 0.000001:
+        return None
+    lateral = heading.left() * -1
+    across = (end - start).dot(lateral)
+    return replace(_measure(arcs, radius, start, end, lateral, (max(0.0, -across), max(0.0, across))), u_turn=True)
+
+
 def compact_headland_loop(start, heading, end, arrival, radius, openings, profile, *, by_headland=False):
     """Fit a crown and join both straight, parallel passes directly with tangent arcs."""
     if (heading + arrival).norm() > EPS:
@@ -287,7 +313,7 @@ def _supported_crowns(outgoing, destination, profile, circles, radius, side, min
 
 
 def circle_first_loops(origin, destination, headland, radius, min_cut, openings, check,
-                       *, from_passes=False, by_headland=False):
+                       *, max_cut=float("inf"), min_arc=0.0, from_passes=False, by_headland=False):
     """Place the central circle against the headland before fitting the guide junctions."""
     outgoing = origin.reverse()
     span = (destination.points[0] - outgoing.points[0]).norm()
@@ -300,7 +326,14 @@ def circle_first_loops(origin, destination, headland, radius, min_cut, openings,
     visited = set()
 
     def score(candidate):
-        curve, from_trim, to_trim, _ = candidate
+        curve, from_trim, to_trim, contact = candidate
+        if openings is None:
+            # Leave the least unworked length, counting both passes.
+            excess = max(0.0, max(from_trim, to_trim) - max_cut)
+            # An arc below the vertex spacing cannot be drawn without breaking that spacing.
+            arcs = curve.arcs[0], *crown_arcs(curve, contact), *curve.arcs[2:]
+            short = sum(max(0.0, min_arc - arc.radius * arc.sweep) for arc in arcs)
+            return round(excess, 1), round(short, 2), round(from_trim + to_trim, 1), curve.length, to_trim, from_trim
         error = opening_error(curve, openings, from_passes=from_passes, by_headland=by_headland)
         return round(error, 8), curve.length, to_trim, from_trim
 
@@ -341,7 +374,7 @@ def circle_first_loops(origin, destination, headland, radius, min_cut, openings,
                                                     radius, side, min_cut, limits, check, from_passes=from_passes):
                     candidates.append((profile, candidate))
         candidates.sort(key=lambda item: score(item[1]))
-        if from_passes and openings is not None:
+        if from_passes or openings is None:
             refined = [(profile, refine(profile, candidate)) for profile, candidate in candidates[:6]]
             candidates = sorted(refined + candidates, key=lambda item: score(item[1]))
         for profile, candidate in candidates:
@@ -377,7 +410,7 @@ def points_with_crown_contact(curve, spacing, contact):
 
 
 def find_loop(start, heading, end, arrival, radius, spacing, openings, allowed, check,
-              *, from_passes=False, by_headland=False):
+              *, from_passes=False, by_headland=False, min_straight=0.0):
     """Find an outward departure followed by a rounded return to the next passage."""
     lateral = heading.left() * -1
     span = (end - start).norm()
@@ -398,7 +431,7 @@ def find_loop(start, heading, end, arrival, radius, spacing, openings, allowed, 
     rear = min(0.0, depth) - radius
     front = max(0.0, depth) + advance
     best = None
-    best_score = (float("inf"), float("inf"))
+    best_score = (float("inf"),) * 3
     best_center = None
     seen = set()
 
@@ -421,7 +454,10 @@ def find_loop(start, heading, end, arrival, radius, spacing, openings, allowed, 
             error = (opening_error(curve, openings, from_passes=from_passes, by_headland=by_headland)
                      if openings is not None else
                      sum((a - b) ** 2 for a, b in zip((curve.left, curve.right), targets or ())))
-            score = round(error, 6), curve.length
+            # A straight between arcs shorter than the vertex spacing leaves two vertices too close.
+            gaps = ((second.start - first.end).norm() for first, second in pairwise(arcs))
+            short = sum(min_straight - gap for gap in gaps if EPS < gap < min_straight)
+            score = round(error, 6), round(short, 3), curve.length
             if score < best_score:
                 ranked.append((score, curve, center))
         for score, curve, center in sorted(ranked, key=lambda item: item[0]):

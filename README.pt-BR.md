@@ -10,9 +10,9 @@ Marque as passadas e as cabeceiras no mapa. O QBotaHelp traça um percurso edit�
 
 | Modo                              | O que gera                                                                                                                                                                          |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Simples**                       | Giros tangentes sobre a cabeceira, respeitando o raio mínimo de giro e os raios de concordância do perfil da máquina.                                                               |
+| **Simples**                       | Giros tangentes sobre a cabeceira, respeitando o raio mínimo de giro e os raios de concordância do perfil da máquina. Se não couber, pode usar o U ou o laço. |
 | **BOTA · Buscar cobertura total** | Busca cobrir toda a área de cada manobra. Testa primeiro o BOTAFILLET e usa o BOTA3 quando necessário. O resultado mostra as falhas de cobertura restantes.                         |
-| **Laço-Lâmpada**                  | Desloca o giro para um lado e faz a ligação tangente com as passadas. Você pode ajustar a abertura de cada lado e apoiar o laço na cabeceira ou partir das extremidades das linhas. |
+| **Laço-Lâmpada**                  | Desloca o giro para um lado e faz a ligação tangente com as passadas. Você pode ajustar a abertura de cada lado e apoiar o laço na cabeceira ou partir das extremidades das linhas. Em **Forma da manobra**, escolha o U, o laço ou a opção automática, que usa o U quando ele cabe entre as passadas. Também é possível adicionar uma reta antes e depois da manobra para alinhar a semeadora. Sobre a cabeceira, busca o menor recuo possível, e o U entra tangente à cabeceira e segue o traçado dela. |
 
 Use **Conexão manual** para ligar uma única passada à cabeceira com BOTAFILLET ou BOTA3. Em **Preferências**, você pode salvar perfis separados com os raios, a largura de trabalho e a distância máxima entre vértices de cada máquina.
 

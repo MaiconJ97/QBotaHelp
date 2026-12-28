@@ -67,6 +67,7 @@ from .qgis_io import (
     Reference,
     geometry_in_crs,
     line_parts,
+    log_result,
     publish,
     publish_manual,
     swipe_passages,
@@ -215,6 +216,18 @@ class Panel(QDockWidget):
         )
         self._option(self.mode, "Lazo-Lámpara", "Lazo")
         self._row(form, "Tipo de maniobra", self.mode)
+        self.turn_fallback = QCheckBox()
+        self._text(self.turn_fallback.setText, "Usar U o lazo si no cabe")
+        self._text(self.turn_fallback.setToolTip,
+                   "Si un giro Simple no cabe, prueba la U y después el lazo sobre la cabecera, con el menor recorte posible.")
+        self.turn_fallback.setChecked(True)
+        form.addRow(self.turn_fallback)
+        self.loop_shape = QComboBox()
+        self._option(self.loop_shape, "Automática", "auto", "Usa la U si cabe entre las pasadas. Si no cabe, usa el lazo. "
+                     "Sobre la cabecera, la U sigue su trazado.")
+        self._option(self.loop_shape, "U", "u", "Requiere una separación entre pasadas de al menos dos radios de giro.")
+        self._option(self.loop_shape, "Lazo-Lámpara", "loop")
+        self._row(form, "Forma del giro", self.loop_shape)
         self.loop_position = QComboBox()
         self._option(self.loop_position, "Final de las pasadas", False)
         self._option(self.loop_position, "Sobre la cabecera", True,
@@ -222,6 +235,10 @@ class Panel(QDockWidget):
         self._row(form, "Ubicación del lazo", self.loop_position)
         self.loop_cut = number_field(0.5)
         form.addRow(QLabel(), self.loop_cut)
+        self.loop_straight = number_field(0)
+        self._text(self.loop_straight.setToolTip,
+                   "Tramo recto para levantar la sembradora, alinearla y volver a bajarla.")
+        self._row(form, "Recta antes y después (m)", self.loop_straight)
         self.opening = QComboBox()
         self._option(self.opening, "Automática", "auto")
         self._option(self.opening, "Desde las pasadas", "passes")
@@ -327,6 +344,7 @@ class Panel(QDockWidget):
         self.mode.currentIndexChanged.connect(self._sync_controls)
         self.loop_position.currentIndexChanged.connect(self._sync_controls)
         self.opening.currentIndexChanged.connect(self._sync_controls)
+        self.loop_shape.currentIndexChanged.connect(self._sync_controls)
         self.pattern.currentIndexChanged.connect(self.refresh)
         self.stride.valueChanged.connect(self.refresh)
         self._sync_controls()
@@ -860,10 +878,13 @@ class Panel(QDockWidget):
         mode = self.mode.currentData()
         loop = mode == "Lazo"
         opening = self.opening.currentData()
-        custom = loop and opening != "auto"
-        for widget in (self.loop_position, self.loop_cut, self.opening):
+        openings = loop and self.loop_shape.currentData() != "u"
+        custom = openings and opening != "auto"
+        for widget in (self.loop_shape, self.loop_position, self.loop_cut, self.loop_straight):
             self.maneuver_form.setRowVisible(widget, loop)
+        self.maneuver_form.setRowVisible(self.opening, openings)
         supported = self.loop_position.currentData()
+        self.maneuver_form.setRowVisible(self.turn_fallback, mode == "Simple")
         self.maneuver_form.labelForField(self.loop_cut).setText(tr("Recorte mín. A (m)" if supported else "Recorte A (m)"))
         for widget in (self.loop_entry, self.loop_exit, self.opening_help):
             self.maneuver_form.setRowVisible(widget, custom)
@@ -1001,6 +1022,8 @@ class Panel(QDockWidget):
             settings = replace(self.settings, mode=mode, loop_cut=self.loop_cut.value(), loop_openings=openings,
                                loop_on_headland=self.loop_position.currentData(),
                                loop_openings_from_passes=opening == "passes", loop_openings_by_headland=True,
+                               loop_shape=self.loop_shape.currentData(), loop_straight=self.loop_straight.value(),
+                               turn_fallback=self.turn_fallback.isChecked(),
                                verify_vertices=self.verify_vertices.isChecked())
             overrides = {} if mode == "Lazo" else self._overrides()
             forced_bota = any(turn.forces_bota for turn in overrides.values())
@@ -1037,6 +1060,7 @@ class Panel(QDockWidget):
             return
         try:
             publish(result, machine, mode, crs)
+            log_result(result, machine, mode, crs)
         except (ValueError, RuntimeError) as publication_error:
             self.status.setText(tr(str(publication_error)))
             return
@@ -1046,6 +1070,11 @@ class Panel(QDockWidget):
         turns_text = tr("maniobra" if solved == 1 else "maniobras")
         pending_text = tr("salto pendiente" if pending == 1 else "saltos pendientes")
         message = f"{len(result.passes)} {passages_text} · {solved} {turns_text} · {pending} {pending_text}."
+        if pending:
+            message += " " + tr("Consulta los motivos en el registro de QGIS, pestaña QBotaHelp.")
+        if result.long_cuts:
+            message += " " + tr("Giros con recorte largo: {count}. Consulta la capa Recortes largos.",
+                                count=len(result.long_cuts))
         vertex_warnings = sum(bool(turn and turn.vertex_reasons) for turn in result.maneuvers)
         if vertex_warnings:
             message += " " + tr("Maniobras con excepciones de vértices ({count}). Consulta la capa Maniobras.",

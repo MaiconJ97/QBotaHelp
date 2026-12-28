@@ -44,12 +44,29 @@ REASONS = {
     "giro_inviable": "El giro no cabe con estos parámetros",
     "lazo_cabecera": "El lazo no se puede apoyar en la cabecera con estos parámetros",
     "lazo_inviable": "El lazo no cabe junto a la cabecera con el radio de la máquina",
+    "recorte_excesivo": "El giro no cabe aunque se recorten mucho las pasadas",
+    "borde_paralelo": "El borde es casi paralelo a las pasadas",
+    "cruza_pasada": "El giro cruza una de las dos pasadas",
+    "cruza_cabecera": "El giro cruza otra cabecera seleccionada",
+    "u_inviable": "La U no cabe entre estas pasadas. Salta pasadas o usa Lazo-Lámpara",
     "recorte_lazo": "El recorte del lazo agota una de las pasadas",
     "cabecera_sin_espacio": "El redondeo de la cabecera no cabe con el radio mínimo y la tolerancia configurados",
     "ajuste_inviable": "El tipo o radio elegido para el empalme no cabe",
     "fuera_del_limite": "El giro sale del límite de circulación",
     "recortes_incompatibles": "Los giros se superponen en la pasada",
 }
+ADVICE = {
+    "sin_cabecera": "Marca una cabecera que una los extremos de las dos pasadas, o une las cabeceras en la esquina.",
+    "cabecera_ambigua": "Deja seleccionada una sola cabecera entre las dos pasadas.",
+    "borde_paralelo": "Cambia el orden de las pasadas o resuelve este giro con QBotaHelp manual.",
+    "cruza_cabecera": "Une las cabeceras en la esquina o resuelve este giro con QBotaHelp manual.",
+    "u_inviable": "Salta pasadas o elige la forma de giro Automática.",
+    "cabecera_sin_espacio": "Suaviza la cabecera en este punto o aumenta la tolerancia.",
+    "ajuste_inviable": "Cambia el ajuste de este empalme o vuelve a Automático.",
+    "fuera_del_limite": "Amplía el límite de circulación o reduce el radio de giro.",
+    "recortes_incompatibles": "La pasada es demasiado corta para los dos giros. Cambia el orden o quítala.",
+}
+DEFAULT_ADVICE = "Salta pasadas para separarlas, reduce el radio de giro o usa QBotaHelp manual."
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +356,8 @@ SPANISH_FIELD_ALIASES = {
     "radio_variable": "Radio BOTA3 desde la cabecera (m)",
     "vertices_fuera_rango": "Separaciones fuera de rango",
     "motivo_vertices": "Observaciones de vértices",
+    "recorte_salida_m": "Recorte de salida (m)",
+    "detalle": "Detalle",
 }
 
 
@@ -435,6 +454,43 @@ def publish_manual(points, connection, angle, missing, machine, toward_headland,
     return layer
 
 
+def _pending_detail(reason, turn):
+    """Explain a missing turn with the maneuvers tried, its measurements and what to change."""
+    parts = []
+    if any(tried != reason for _, tried in turn.attempts):
+        parts.append(tr("Intentos: {attempts}.", attempts="; ".join(
+            f"{tr(name)}: {tr(REASONS[tried])}" for name, tried in turn.attempts)))
+    parts.append(tr("Separación entre pasadas: {separation:.1f} m. Desfase entre sus extremos: {offset:.1f} m. "
+                    "Ángulo con el borde: {angle:.0f}°.",
+                    separation=turn.separation, offset=turn.offset, angle=turn.angle))
+    if reason not in {"sin_cabecera", "cabecera_ambigua"} and turn.separation < turn.required_separation - EPS:
+        parts.append(tr("Simple y la U necesitan al menos {required:.1f} m entre pasadas.",
+                        required=turn.required_separation))
+    parts.append(tr(ADVICE.get(reason, DEFAULT_ADVICE)))
+    return " ".join(parts)
+
+
+def log_result(result, machine, mode, crs):
+    """Write one QGIS log entry per missing turn and per turn with a long cut."""
+    context = f"{machine} · {tr('Lazo-Lámpara' if mode == 'Lazo' else mode)}"
+    for index, (reason, turn) in enumerate(zip(result.reasons, result.pending), start=1):
+        if turn is None:
+            continue
+        point = result.geometries[index - 1][-1]
+        QgsMessageLog.logMessage(tr(
+            "{context} · Salto {first} → {last} pendiente en X {x:.2f}, Y {y:.2f} ({crs}). Motivo: {reason}. {detail}",
+            context=context, first=index, last=index + 1, x=point.x, y=point.y, crs=crs.authid() or crs.description(),
+            reason=tr(REASONS[reason]), detail=_pending_detail(reason, turn),
+        ), "QBotaHelp", Qgis.MessageLevel.Warning)
+    for index in result.long_cuts:
+        turn = result.maneuvers[index]
+        QgsMessageLog.logMessage(tr(
+            "{context} · Salto {first} → {last}: el giro cabe con un recorte largo, de {departure:.1f} m en la pasada "
+            "{first} y {arrival:.1f} m en la pasada {last}.",
+            context=context, first=index + 1, last=index + 2, departure=turn.from_trim, arrival=turn.to_trim,
+        ), "QBotaHelp", Qgis.MessageLevel.Info)
+
+
 def publish(result, machine, mode, crs):
     """Create and return the temporary output layers for a completed route.
 
@@ -452,44 +508,49 @@ def publish(result, machine, mode, crs):
         if maneuver is None:
             point = result.geometries[index - 1][-1]
             geometry = QgsGeometry.fromPointXY(QgsPointXY(point.x, point.y))
-            pending_rows.append((geometry, [index, index + 1, tr(REASONS[reason])]))
+            detail = _pending_detail(reason, result.pending[index - 1]) if result.pending else None
+            pending_rows.append((geometry, [index, index + 1, tr(REASONS[reason]), detail]))
         else:
             coverage = result.turn_coverage[index - 1] if result.turn_coverage else None
             loop = maneuver.loop
             empty = (None, None)
             left_right = actual_sides = entry_exit = actual_ends = empty
-            if loop:
+            loop_name = tr("U" if loop and loop.u_turn else "Lazo-Lámpara")
+            if loop and not loop.u_turn:
                 side = loop.arcs[0].direction
                 requested = maneuver.loop_openings or empty
                 left_right = opening_order(requested, side, by_headland=maneuver.loop_openings_by_headland)
                 entry_exit = opening_order(left_right, side, by_headland=True)
                 actual_sides = loop.openings(maneuver.loop_openings_from_passes)
                 actual_ends = opening_order(actual_sides, side, by_headland=True)
+            seeding = mode == "Lazo"
+            kinds = tuple(loop_name if loop else tr("Trazado existente") if maneuver.source_reused else
+                          tr("Sigue la cabecera") if seeding else "BOTA3" if radius is not None else "BOTAFILLET"
+                          for radius in (maneuver.fixed_radius, maneuver.variable_radius))
             reference = tr("Desde las pasadas" if maneuver.loop_openings_from_passes else "Desde el eje de salida")
             turn_rows.append((as_geometry(maneuver.points), [
                 index, index + 1, "; ".join(maneuver.headlands), maneuver.fixed_radius,
                 maneuver.variable_radius, round(maneuver.length, 3),
                 round(maneuver.departure_angle, 3), round(maneuver.arrival_angle, 3),
                 maneuver.fillet_radius,
-                tr("Lazo-Lámpara") if loop else tr("Trazado existente") if maneuver.source_reused else
-                ("BOTA3" if maneuver.fixed_radius is not None else "BOTAFILLET"),
-                tr("Lazo-Lámpara") if loop else tr("Trazado existente") if maneuver.source_reused else
-                ("BOTA3" if maneuver.variable_radius is not None else "BOTAFILLET"),
+                *kinds,
                 maneuver.departure_fillet, maneuver.arrival_fillet,
                 coverage.percent if coverage else None, coverage.gap_area if coverage else None,
                 maneuver.departure_straight, maneuver.arrival_straight, maneuver.headland_shift,
                 maneuver.departure_clearance, maneuver.arrival_clearance,
                 *left_right, *actual_sides,
-                maneuver.from_trim if loop else None, loop.radius if loop else None,
-                tr("Sobre la cabecera" if maneuver.loop_on_headland else "Final de las pasadas") if loop else None,
-                reference if loop else None, maneuver.to_trim if loop else None,
+                maneuver.from_trim if loop or seeding else None, loop.radius if loop else None,
+                tr("Sobre la cabecera" if maneuver.loop_on_headland or not loop else "Final de las pasadas")
+                if loop or seeding else None,
+                reference if loop and not loop.u_turn else None, maneuver.to_trim if loop or seeding else None,
                 *entry_exit, *actual_ends,
                 maneuver.vertex_exceptions, ", ".join(tr(reason) for reason in maneuver.vertex_reasons) or None,
             ]))
 
     layers = [
         _passage_number_layer(result, crs),
-        _layer("Saltos pendientes", "Point", crs, [("desde", INTEGER), ("hasta", INTEGER), ("motivo", TEXT)],
+        _layer("Saltos pendientes", "Point", crs, [("desde", INTEGER), ("hasta", INTEGER), ("motivo", TEXT),
+                                                     ("detalle", TEXT)],
                pending_rows, QgsMarkerSymbol.createSimple({"name": "cross2", "color": "#b42318", "size": "4"})),
         _layer("Recorrido", "LineString", crs, [("desde", INTEGER), ("hasta", INTEGER)],
                ((as_geometry(points), [first, last])
@@ -516,6 +577,14 @@ def publish(result, machine, mode, crs):
                [("orden", INTEGER), ("origen", TEXT), ("invertida", INTEGER)],
                pass_rows, QgsLineSymbol.createSimple({"line_color": "#0369a1", "line_width": "0.65"})),
     ]
+    if result.long_cuts:
+        turns = [(index, result.maneuvers[index]) for index in result.long_cuts]
+        layers.insert(2, _layer(
+            "Recortes largos", "LineString", crs,
+            [("desde", INTEGER), ("hasta", INTEGER), ("recorte_salida_m", NUMBER), ("recorte_entrada_m", NUMBER)],
+            [(as_geometry(turn.points), [index + 1, index + 2, turn.from_trim, turn.to_trim]) for index, turn in turns],
+            QgsLineSymbol.createSimple({"line_color": "#f59e0b", "line_width": "1.6"}),
+        ))
     if mode == "BOTA" or result.turn_coverage:
         gap_rows = []
         for index, coverage in enumerate(result.turn_coverage, start=1):

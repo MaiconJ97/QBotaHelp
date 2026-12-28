@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, replace
 from itertools import pairwise, product
-from math import ceil, isfinite
+from math import atan2, ceil, degrees, isfinite, pi
 
 from qgis.core import Qgis, QgsGeometry, QgsPointXY
 
@@ -33,6 +33,7 @@ from .loop import (
     compact_headland_loop,
     crown_arcs,
     find_loop,
+    find_u_turn,
     opening_error,
     points_with_crown_contact,
 )
@@ -51,6 +52,10 @@ from .turns import (
 
 AREA_TOLERANCE = 0.01
 EVALUATION_LIMIT = 2000
+# Below this angle a headland runs alongside the passes and a turn would cut away most of one.
+PARALLEL_ANGLE = 12.0
+CUT_PRECISION = 0.0001
+NO_HEADLAND = {"sin_cabecera", "cabecera_ambigua"}
 
 
 class Cancelled(Exception):
@@ -82,6 +87,9 @@ class Settings:
     guide_clearance: float = GUIDE_CLEARANCE
     minimum_vertex_spacing: float = 0.0
     loop_openings_by_headland: bool = False
+    loop_shape: str = "loop"
+    loop_straight: float = 0.0
+    turn_fallback: bool = False
     guide_clearance_max: float = 0.0
     bota_turn_vertex_spacing: float = 0.0
     bota_fillet_vertex_spacing: float = 0.0
@@ -111,6 +119,10 @@ class Settings:
         if self.mode == "Lazo":
             if not isfinite(self.loop_cut) or self.loop_cut < 0:
                 raise ValueError("El recorte A debe ser positivo o cero.")
+            if self.loop_shape not in ("auto", "u", "loop"):
+                raise ValueError("Elige la forma de giro Automática, U o Lazo-Lámpara.")
+            if not isfinite(self.loop_straight) or self.loop_straight < 0:
+                raise ValueError("La recta antes y después del giro debe ser positiva o cero.")
             if self.loop_openings is not None and (len(self.loop_openings) != 2 or any(
                     not isfinite(value) or value < 0 for value in self.loop_openings)):
                 raise ValueError("Las aberturas deben ser mayores o iguales a cero.")
@@ -119,6 +131,11 @@ class Settings:
             raise ValueError("BOTA requiere un ancho positivo y radios válidos, iguales o mayores al mínimo.")
         if use_bota and self.fillet_upper < self.fillet_min:
             raise ValueError("El máximo de concordancia debe ser igual o mayor al mínimo.")
+
+    @property
+    def long_cut(self):
+        """Cut that deserves a notice, and the room a turn needs beyond the offset between passes."""
+        return max(self.loop_cut, 4 * self.minimum + self.width + sum(self.loop_openings or ()))
 
     @property
     def fillet_upper(self):
@@ -268,6 +285,21 @@ class TurnCoverage:
         return 100 * max(0, 1 - self.gap_area / self.area.area())
 
 
+@dataclass(frozen=True, slots=True)
+class PendingTurn:
+    """Why a transition has no turn, with the measurements needed to explain it.
+
+    ``attempts`` holds ``(maneuver, reason)`` pairs in the order they were tried.
+    ``separation`` is measured across the outgoing passage and ``offset`` along it.
+    """
+
+    attempts: tuple[tuple[str, str], ...]
+    separation: float
+    offset: float
+    angle: float
+    required_separation: float
+
+
 @dataclass(slots=True)
 class Result:
     """Route geometry indexed by visit and turn diagnostics indexed by transition.
@@ -275,6 +307,8 @@ class Result:
     A turn at index ``i`` connects visits ``i`` and ``i + 1``. A missing turn has
     a reason code at the same index. ``remaining`` and ``target_area`` describe
     the evaluated coverage regions and are absent when there is nothing to measure.
+    ``pending`` explains each missing turn and ``long_cuts`` lists the indexes of
+    turns that shorten a passage by more than ``Settings.long_cut``.
     """
 
     passes: tuple
@@ -286,6 +320,8 @@ class Result:
     target_area: float | None = None
     evaluations: int = 0
     turn_coverage: tuple[TurnCoverage | None, ...] = ()
+    pending: tuple[PendingTurn | None, ...] = ()
+    long_cuts: tuple[int, ...] = ()
 
     @property
     def remaining_area(self):
@@ -570,6 +606,36 @@ def _turn_areas(headland, origin, destination, choices, width):
     return tuple(zones)
 
 
+def _pass_offset(origin, destination):
+    """Measure the next passage start across and along the outgoing passage, and the angle between them."""
+    heading = origin.heading(origin.length, True)
+    delta = destination.points[0] - origin.points[-1]
+    across, along = abs(delta.cross(heading)), abs(delta.dot(heading))
+    return across, along, 90.0 if max(across, along) <= EPS else degrees(atan2(across, along))
+
+
+def _cut_limit(origin, destination, settings):
+    _, along, angle = _pass_offset(origin, destination)
+    return settings.long_cut + (along if angle >= PARALLEL_ANGLE else 0.0)
+
+
+def _other_headlands(headlands, match, origin, destination, distance):
+    """Collect the selected headlands near the turn that it does not follow."""
+    contact = as_geometry((origin.points[-1], destination.points[0]))
+    if contact.isEmpty() or contact.length() <= EPS:
+        point = origin.points[-1]
+        contact = QgsGeometry.fromPointXY(QgsPointXY(point.x, point.y))
+    lines = [as_geometry(line.points) for identifier, line in headlands.selected if identifier not in match.identifiers]
+    return [line for line in lines if line.distance(contact) <= distance]
+
+
+def _crosses(points, obstacles):
+    if not obstacles:
+        return False
+    path = as_geometry(points)
+    return any(path.crosses(obstacle) for obstacle in obstacles)
+
+
 def _loop_rejection(path, arms, anchors, boundary):
     if not path.isSimple():
         return "lazo_inviable"
@@ -584,30 +650,149 @@ def _loop_rejection(path, arms, anchors, boundary):
     return ""
 
 
-def _loop_at_endpoints(origin, destination, headland, settings, boundary, check):
+def _u_turn_points(origin, destination, cuts, straight, settings):
+    from_trim, to_trim = cuts
+    station = origin.length - from_trim
+    start, end = origin.point(station), destination.point(to_trim)
+    heading, arrival = origin.heading(station, True), destination.heading(to_trim, False)
+    first, last = start + heading * straight, end - arrival * straight
+    curve = find_u_turn(first, heading, last, arrival, settings.minimum)
+    if curve is None:
+        return None
+    return curve, join_points((start, first), *(arc.points(settings.vertex_spacing) for arc in curve.arcs), (last, end))
+
+
+def _u_turn_cuts(origin, destination, headland, settings, check, obstacles):
+    """Find the smallest total cut that keeps the U inside the headland."""
+    minimum = settings.loop_cut
+    if find_u_turn(origin.point(origin.length - minimum), origin.heading(origin.length - minimum, True),
+                   destination.point(minimum), destination.heading(minimum, False), settings.minimum) is None:
+        return None, "u_inviable"
+    maximum = _cut_limit(origin, destination, settings)
+    limits = tuple(min(maximum, line.length - 2 * EPS) for line in (origin, destination))
+    known = {}
+
+    def fits(cuts):
+        if cuts not in known:
+            check()
+            placed = _u_turn_points(origin, destination, cuts, 0.0, settings)
+            excess = None
+            if placed is not None:
+                station = origin.length - cuts[0]
+                profile = HeadlandProfile(headland, origin.point(station), origin.heading(station, True))
+                excess = profile.overrun(placed[1])
+            known[cuts] = excess is not None and excess <= EPS and not _crosses(placed[1], obstacles)
+        return known[cuts]
+
+    if fits((minimum, minimum)):
+        return (minimum, minimum), ""
+    # Lengthen one cut from its minimum while the other shrinks: this follows every smallest pair that fits.
+    step = max(settings.minimum / 8, max(limits) / 48)
+    grids = [[*(minimum + step * i for i in range(ceil((limit - minimum) / step))), limit] for limit in limits]
+    found = []
+    for side in (0, 1):
+        other = len(grids[1 - side]) - 1
+        for value in grids[side]:
+            while other >= 0:
+                cuts = (value, grids[1 - side][other]) if side == 0 else (grids[1 - side][other], value)
+                if not fits(cuts):
+                    break
+                found.append(cuts)
+                other -= 1
+    if not found:
+        return None, "recorte_excesivo" if min(limits) >= maximum - EPS else "recorte_lazo"
+
+    def shrink(cuts, side):
+        low, high = max(minimum, cuts[side] - 2 * step), cuts[side]
+        while high - low > CUT_PRECISION:
+            middle = (low + high) / 2
+            if fits((middle, cuts[1]) if side == 0 else (cuts[0], middle)):
+                high = middle
+            else:
+                low = middle
+        return (high, cuts[1]) if side == 0 else (cuts[0], high)
+
+    def shrink_both(cut):
+        low, high = minimum, cut
+        while high - low > CUT_PRECISION:
+            middle = (low + high) / 2
+            low, high = (low, middle) if fits((middle, middle)) else (middle, high)
+        return high, high
+
+    best = sorted(set(found), key=lambda cuts: (sum(cuts), max(cuts)))[:4]
+    refined = [shrink(shrink(cuts, side), 1 - side) for cuts in best for side in (0, 1)]
+    equal = min((max(cuts) for cuts in found if fits((max(cuts),) * 2)), default=None)
+    if equal is not None:
+        refined.append(shrink_both(equal))
+    return min(refined, key=lambda cuts: (round(sum(cuts), 1), max(cuts))), ""
+
+
+def _u_turn_placement(origin, destination, headland, settings, boundary, check, obstacles=()):
+    """Place a U from the pass ends, or cut both passes until it rests on the headland."""
+    cuts, reason = (settings.loop_cut,) * 2, ""
+    if max(cuts) >= min(origin.length, destination.length) - EPS:
+        return None, "recorte_lazo"
+    straight = settings.loop_straight
+    if settings.loop_on_headland:
+        straight = 0.0
+        cuts, reason = _u_turn_cuts(origin, destination, headland, settings, check, obstacles)
+        if cuts is None:
+            return None, reason
+    placed = _u_turn_points(origin, destination, cuts, straight, settings)
+    if placed is None:
+        return None, "u_inviable"
+    curve, points = placed
+    path = as_geometry(points)
+    if path.distance(as_geometry(headland)) > settings.tolerance + EPS:
+        return None, "lazo_cabecera" if settings.loop_on_headland else "u_inviable"
+    from_trim, to_trim = cuts
+    arms = (as_geometry(origin.slice(0, origin.length - from_trim)),
+            as_geometry(destination.slice(to_trim, destination.length)))
+    reason = _loop_rejection(path, arms, (points[0], points[-1]), boundary)
+    if reason:
+        return None, "u_inviable" if reason == "lazo_inviable" else reason
+    return (curve, points, from_trim, to_trim, None), ""
+
+
+def _with_pass_straights(placed, origin, destination, straight):
+    """Start and finish the maneuver earlier on both passes, keeping the solved curve."""
+    curve, points, from_trim, to_trim, contact = placed
+    if from_trim + straight >= origin.length - EPS or to_trim + straight >= destination.length - EPS:
+        return None
+    station = origin.length - from_trim
+    points = join_points(origin.slice(station - straight, station), points,
+                         destination.slice(to_trim, to_trim + straight))
+    return curve, points, from_trim + straight, to_trim + straight, contact
+
+
+def _loop_at_endpoints(origin, destination, headland, settings, boundary, check, _obstacles=()):
     cut = settings.loop_cut
     if cut >= min(origin.length, destination.length) - EPS:
         return None, "recorte_lazo"
     station = origin.length - cut
     start, end = origin.point(station), destination.point(cut)
+    heading, arrival = origin.heading(station, True), destination.heading(cut, False)
+    first, last = start + heading * settings.loop_straight, end - arrival * settings.loop_straight
     arms = (as_geometry(origin.slice(0, station)), as_geometry(destination.slice(cut, destination.length)))
     approach = as_geometry(headland)
     rejected_boundary = False
 
     def allowed(_curve, points):
         nonlocal rejected_boundary
-        path = as_geometry(points)
+        path = as_geometry(join_points((start,), points, (end,)))
         if path.distance(approach) > settings.tolerance + EPS:
             return False
         reason = _loop_rejection(path, arms, (start, end), boundary)
         rejected_boundary |= reason == "fuera_del_limite"
         return not reason
 
-    found = find_loop(start, origin.heading(station, True), end, destination.heading(cut, False),
-                      settings.minimum, settings.vertex_spacing, settings.loop_openings, allowed, check,
-                      from_passes=settings.loop_openings_from_passes, by_headland=settings.loop_openings_by_headland)
+    found = find_loop(first, heading, last, arrival, settings.minimum,
+                      settings.vertex_spacing, settings.loop_openings, allowed, check,
+                      from_passes=settings.loop_openings_from_passes, by_headland=settings.loop_openings_by_headland,
+                      min_straight=settings.minimum_vertex_spacing)
     if found is not None:
-        return (*found, cut, cut, None), ""
+        curve, points = found
+        return (curve, join_points((start,), points, (end,)), cut, cut, None), ""
     return None, "fuera_del_limite" if rejected_boundary else "lazo_inviable"
 
 
@@ -649,17 +834,23 @@ def _supported_loop_placement(origin, destination, profile, placed, settings, bo
     return curve, points, from_trim, to_trim, contact
 
 
-def _loop_supported_by_headland(origin, destination, headland, settings, boundary, check):
+def _loop_supported_by_headland(origin, destination, headland, settings, boundary, check, obstacles=()):
     from_passes = settings.loop_openings_from_passes
     by_headland = settings.loop_openings_by_headland
     openings = settings.loop_openings
     circle = None
-    rejected_boundary = False
+    rejected_boundary = rejected_crossing = False
+    maximum = _cut_limit(origin, destination, settings)
     for profile, candidate in circle_first_loops(origin, destination, headland, settings.minimum, settings.loop_cut,
-                                                openings, check, from_passes=from_passes, by_headland=by_headland):
+                                                openings, check, max_cut=maximum,
+                                                min_arc=settings.minimum_vertex_spacing * 1.05,
+                                                from_passes=from_passes, by_headland=by_headland):
         check()
         placed = _supported_loop_placement(origin, destination, profile, candidate, settings, None)
         if placed is None:
+            continue
+        if _crosses(placed[1], obstacles):
+            rejected_crossing = True
             continue
         if boundary is not None and not _within(as_geometry(placed[1]), boundary):
             rejected_boundary = True
@@ -667,13 +858,19 @@ def _loop_supported_by_headland(origin, destination, headland, settings, boundar
         circle = placed
         break
 
+    if circle is not None and openings is None and max(circle[2:4]) <= maximum + EPS:
+        return circle, ""
     if (circle is not None and from_passes and openings is not None
             and all(abs(actual - desired) <= 0.05
                     for actual, desired in zip(circle[0].openings(True, by_headland=by_headland), openings))):
         return circle, ""
     existing, reason = _loop_from_symmetric_seed(origin, destination, headland, settings, boundary, check)
+    if existing is not None and _crosses(existing[1], obstacles):
+        existing, rejected_crossing = None, True
     if existing is None:
-        return (circle, "") if circle is not None else (None, "fuera_del_limite" if rejected_boundary else reason)
+        if circle is not None:
+            return circle, ""
+        return None, "fuera_del_limite" if rejected_boundary else "cruza_cabecera" if rejected_crossing else reason
     if circle is not None:
         curve, _, depart, arrive, _ = circle
         older, _, old_depart, old_arrive, _ = existing
@@ -773,39 +970,122 @@ def _loop_from_symmetric_seed(origin, destination, headland, settings, boundary,
     return None, "recorte_lazo" if exhausted else "lazo_cabecera"
 
 
-def _loop_candidates(headlands, origin, destination, settings, boundary, check):
+def _loop_vertex_arc(arc, settings):
+    """Let an arc too short for two vertices share them with the straight next to it."""
+    short = arc.radius * arc.sweep < 2 * settings.minimum_vertex_spacing
+    return VertexArc(arc, slack=MERGE_TOLERANCE if short else 0.0)
+
+
+def _loop_candidates(headlands, origin, destination, settings, boundary, check, attempts):
     matches, reason = headlands.resolve(origin.points[-1], destination.points[0], settings.tolerance)
     if not matches:
         return (), reason, ()
     options, failures = [], []
-    place = _loop_supported_by_headland if settings.loop_on_headland else _loop_at_endpoints
+    names = {_u_turn_placement: "U", _loop_supported_by_headland: "Lazo-Lámpara", _loop_at_endpoints: "Lazo-Lámpara"}
+    maximum = _cut_limit(origin, destination, settings)
+    loop = _loop_supported_by_headland if settings.loop_on_headland else _loop_at_endpoints
+    places = {"auto": (_u_turn_placement, loop), "u": (_u_turn_placement,)}.get(settings.loop_shape, (loop,))
     for match in matches:
         headland = match.line
         reach = 2 * settings.minimum + sum(settings.loop_openings or ())
         section = headland.slice(max(0.0, match.departure - reach), min(headland.length, match.arrival + reach))
-        found, reason = place(origin, destination, section, settings, boundary, check)
+        obstacles = (_other_headlands(headlands, match, origin, destination, maximum + 4 * settings.minimum)
+                     if settings.loop_on_headland else ())
+        for place in places:
+            found, reason = place(origin, destination, section, settings, boundary, check, obstacles)
+            if found is not None and settings.loop_on_headland and max(found[2:4]) > maximum + EPS:
+                found, reason = None, "recorte_excesivo"
+            if found is not None and settings.loop_on_headland and settings.loop_straight:
+                found = _with_pass_straights(found, origin, destination, settings.loop_straight)
+                reason = "" if found else "recorte_lazo"
+            if found is not None:
+                break
+            attempts.append((names[place], reason))
         if found is None:
             failures.append(reason)
         else:
             curve, points, from_trim, to_trim, contact = found
             reverse = headland.reverse()
+            arcs = curve.arcs if curve.u_turn else (*curve.arcs[:1], *crown_arcs(curve, contact), *curve.arcs[2:])
+            openings = None if curve.u_turn else settings.loop_openings
+            length = curve.length + 2 * settings.loop_straight
             turn = Maneuver(
-                points, from_trim, to_trim, curve.length, match.identifiers, None, None,
+                points, from_trim, to_trim, length, match.identifiers, None, None,
                 junction_angle(reverse, reverse.length - match.departure, origin.reverse()),
-                junction_angle(headland, match.arrival, destination), loop=curve, loop_openings=settings.loop_openings,
+                junction_angle(headland, match.arrival, destination), loop=curve, loop_openings=openings,
                 loop_on_headland=settings.loop_on_headland,
                 loop_openings_from_passes=settings.loop_openings_from_passes,
                 loop_openings_by_headland=settings.loop_openings_by_headland,
-                vertex_arcs=tuple(VertexArc(arc) for arc in (*curve.arcs[:1], *crown_arcs(curve, contact), *curve.arcs[2:])),
+                vertex_arcs=tuple(_loop_vertex_arc(arc, settings) for arc in arcs),
                 loop_headland=section,
             )
-            error = sum((a - b) ** 2 for a, b in zip(turn.actual_loop_openings, settings.loop_openings or ()))
-            options.append(((error, curve.length), turn))
+            error = sum((a - b) ** 2 for a, b in zip(turn.actual_loop_openings, openings or ()))
+            options.append(((error, length), turn))
     if not options:
-        order = ("fuera_del_limite", "lazo_cabecera", "recorte_lazo", "lazo_inviable")
+        order = ("fuera_del_limite", "cruza_cabecera", "recorte_excesivo", "lazo_cabecera", "recorte_lazo", "lazo_inviable", "u_inviable")
         return (), min(failures, key=order.index), ()
     _, turn = min(options, key=lambda option: option[0])
     return (turn,), "", ()
+
+
+def _largest_cut(option):
+    return max(option.from_trim, option.to_trim)
+
+
+def _simple_with_straights(option, origin, destination, settings):
+    arms = (as_geometry(origin.slice(0, origin.length - option.from_trim)),
+            as_geometry(destination.slice(option.to_trim, destination.length)))
+    if _loop_rejection(as_geometry(option.points), arms, (option.points[0], option.points[-1]), None):
+        return None
+    straight = settings.loop_straight
+    if not straight:
+        return option
+    placed = _with_pass_straights((None, option.points, option.from_trim, option.to_trim, None), origin, destination,
+                                  straight)
+    if placed is None:
+        return None
+    _, points, from_trim, to_trim, _ = placed
+    return replace(option, points=points, from_trim=from_trim, to_trim=to_trim, length=option.length + 2 * straight)
+
+
+def _turn_along_headland(headlands, origin, destination, settings, boundary, check):
+    """Enter the headland by tangency, follow it and leave by tangency, with the machine radius."""
+    bands = tuple(replace(band, radius=settings.minimum) for band in settings.fillet_bands)
+    found, reason, _ = _candidates(headlands, origin, destination, replace(settings, mode="Simple", fillet_bands=bands),
+                                   boundary, check)
+    if not found:
+        return None, reason
+    matches, _ = headlands.resolve(origin.points[-1], destination.points[0], settings.tolerance)
+    obstacles = _other_headlands(headlands, matches[0], origin, destination, 4 * settings.minimum)
+    turns = [turn for turn in (_simple_with_straights(option, origin, destination, settings) for option in found)
+             if turn is not None and not _crosses(turn.points, obstacles)]
+    if not turns:
+        return None, "cruza_pasada"
+    return min(turns, key=lambda turn: (round(turn.from_trim + turn.to_trim, 1), turn.length)), ""
+
+
+def _loop_or_simple(headlands, origin, destination, settings, boundary, check, attempts):
+    """Follow the headland if both tangencies fit. Otherwise, solve the U or the loop resting on it."""
+    separation, offset, angle = _pass_offset(origin, destination)
+    near_parallel = angle < PARALLEL_ANGLE
+    follow = None
+    if settings.loop_on_headland and (settings.loop_shape == "auto" or (settings.loop_shape == "u" and not near_parallel)):
+        follow, reason = _turn_along_headland(headlands, origin, destination, settings, boundary, check)
+        direct = pi * settings.minimum + separation + offset + 2 * settings.loop_straight
+        if follow is not None and follow.length <= 1.5 * direct:
+            return (follow,), "", ()
+        if reason in NO_HEADLAND:
+            return (), reason, ()
+        if follow is None:
+            attempts.append(("Simple", reason))
+    options, reason, areas = _loop_candidates(headlands, origin, destination, settings, boundary, check, attempts)
+    # A long way around the headland is only worth it if the direct turn cuts away much of a pass.
+    if follow is not None and (not options or _largest_cut(options[0]) > settings.long_cut + settings.loop_straight + EPS):
+        return (follow,), "", ()
+    if (settings.loop_on_headland and near_parallel and not options
+            and reason in {"recorte_excesivo", "recorte_lazo", "lazo_cabecera"}):
+        reason = "borde_paralelo"
+    return options, reason, areas
 
 
 def _candidates(headlands, origin, destination, settings, boundary, check, source_turn=(),
@@ -886,6 +1166,11 @@ def _candidates(headlands, origin, destination, settings, boundary, check, sourc
         groups.setdefault(key, []).append(candidate)
     selected = tuple(candidate for group in groups.values()
                      for candidate in _retain_straight_options(group, 8, lambda option: option.straight_priority))
+    if not selected and settings.mode == "Simple" and any(band.radius > settings.minimum for band in settings.fillet_bands):
+        # Each junction can fit with its band radius while both together do not.
+        smallest = tuple(replace(band, radius=settings.minimum) for band in settings.fillet_bands)
+        return _candidates(headlands, origin.reverse(), destination, replace(settings, fillet_bands=smallest), boundary,
+                           check, source_turn, bota_ends, fillet_radius, override, anchor_shift, extra_clearance)
     reason = "fuera_del_limite" if rejected_boundary else "giro_inviable"
     if reason == "giro_inviable":
         if rejected_headland:
@@ -1257,9 +1542,12 @@ def _vertex_rejection(choice, revised, lines, settings, boundary):
         return "El ajuste introduce un cruce en la maniobra"
     if choice.loop and choice.loop_on_headland:
         profile = HeadlandProfile(choice.loop_headland, anchors[0], origin.heading(station, True))
-        direction = choice.loop.arcs[1].direction
-        crown = join_points(*(points for points, arc in vertex_spans(revised.points, revised.vertex_arcs)
-                              if arc and arc.arc.direction == direction))
+        if choice.loop.u_turn:
+            crown = revised.points
+        else:
+            direction = choice.loop.arcs[1].direction
+            crown = join_points(*(points for points, arc in vertex_spans(revised.points, revised.vertex_arcs)
+                                  if arc and arc.arc.direction == direction))
         overrun, support = profile.overrun(revised.points), profile.overrun(crown)
         if overrun is None or support is None or overrun > EPS or support < -settings.tolerance - EPS:
             return "El ajuste pierde el apoyo en la cabecera"
@@ -1383,11 +1671,14 @@ def generate(passages, headers, settings, target=None, boundary=None,
     lines, directions = orient(passages, headlands, settings.tolerance)
     candidates, reasons, turn_areas = [], [], []
     source_turns = []
+    attempts = [[] for _ in lines[1:]]
+    fallback = replace(settings, mode="Lazo", loop_shape="auto", loop_on_headland=True, loop_openings=None,
+                       loop_openings_from_passes=False, loop_straight=0.0)
 
     def options_at(index, bota_ends=(False, False), fillet_radius=None, anchor_shift=0.0, *, extra_clearance=None):
         origin, destination = lines[index:index + 2]
         if settings.mode == "Lazo":
-            return _loop_candidates(headlands, origin, destination, settings, boundary, check)
+            return _loop_or_simple(headlands, origin, destination, settings, boundary, check, attempts[index])
         if settings.mode == "Simple":
             bota_ends = False, False
         return _candidates(
@@ -1408,6 +1699,23 @@ def generate(passages, headers, settings, target=None, boundary=None,
         progress(50 * (index + 1) / (len(lines) - 1))
 
     choices = _initial_route(candidates, lines, check)
+    if settings.mode == "Simple" and settings.turn_fallback:
+        recovered = False
+        for index, choice in enumerate(choices):
+            if choice is not None or index in overrides or reasons[index] in NO_HEADLAND:
+                continue
+            check()
+            attempts[index].append(("Simple", reasons[index] or "recortes_incompatibles"))
+            options, reason, _ = _loop_candidates(headlands, *lines[index:index + 2], fallback, boundary, check,
+                                                  attempts[index])
+            candidates[index] = (*candidates[index], *options)
+            recovered |= bool(options)
+            if options:
+                reasons[index] = ""
+            elif _pass_offset(*lines[index:index + 2])[2] < PARALLEL_ANGLE and reason != "fuera_del_limite":
+                reasons[index] = "borde_paralelo"
+        if recovered:
+            choices = _initial_route(candidates, lines, check)
     remaining, area, evaluations, coverage, regions = None, None, 0, (), ()
     if settings.mode == "BOTA" or forced_bota:
         radii = settings.fillet_radii()
@@ -1538,5 +1846,19 @@ def generate(passages, headers, settings, target=None, boundary=None,
         coverage, remaining, area = _evaluate_turns(choices, regions, lines, settings, check)
     geometries = _pass_geometries(lines, choices)
     pending = tuple("" if choice else reason or "recortes_incompatibles" for choice, reason in zip(choices, reasons))
+    explanations = []
+    for index, choice in enumerate(choices):
+        if choice is not None:
+            explanations.append(None)
+            continue
+        tried = attempts[index]
+        if not tried or pending[index] == "recortes_incompatibles":
+            tried = [*tried, ("Lazo-Lámpara" if settings.mode == "Lazo" else settings.mode, pending[index])]
+        explanations.append(PendingTurn(tuple(dict.fromkeys(tried)), *_pass_offset(*lines[index:index + 2]),
+                                        2 * settings.minimum))
+    longest = settings.long_cut + (settings.loop_straight if settings.mode == "Lazo" else 0.0)
+    long_cuts = tuple(index for index, choice in enumerate(choices)
+                      if choice is not None and _largest_cut(choice) > longest + EPS)
     progress(100)
-    return Result(tuple(passages), directions, geometries, choices, pending, remaining, area, evaluations, coverage)
+    return Result(tuple(passages), directions, geometries, choices, pending, remaining, area, evaluations, coverage,
+                  tuple(explanations), long_cuts)

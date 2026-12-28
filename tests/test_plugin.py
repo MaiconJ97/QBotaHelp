@@ -7,6 +7,7 @@ from itertools import pairwise
 from unittest.mock import patch
 
 from qgis.core import (
+    Qgis,
     QgsApplication,
     QgsCoordinateReferenceSystem,
     QgsCsException,
@@ -17,6 +18,7 @@ from qgis.core import (
     QgsProject,
     QgsRectangle,
     QgsSettings,
+    QgsVariantUtils,
     QgsVectorLayer,
 )
 from qgis.gui import QgsMapCanvas
@@ -32,7 +34,9 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from qbotahelp import classFactory
+from qbotahelp.geometry import Line, Point
 from qbotahelp.i18n import LANGUAGE_KEY, load_language, tr
+from qbotahelp.planner import Passage, Settings, generate
 from qbotahelp.preferences import PreferencesDialog
 from qbotahelp.profiles import (
     CASE_IH,
@@ -46,7 +50,7 @@ from qbotahelp.profiles import (
     read_profiles,
     save_profiles,
 )
-from qbotahelp.qgis_io import GenerationTask
+from qbotahelp.qgis_io import GenerationTask, log_result, publish
 from qbotahelp.turns import FilletBand
 
 
@@ -361,6 +365,51 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(self.panel.pattern.currentData(), "selection")
         source_ids[1], source_ids[2] = source_ids[2], source_ids[1]
         self.assertEqual([ref.identifier for ref in self.panel.references], source_ids)
+
+    def test_turn_shape_controls_follow_the_selected_shape(self):
+        form = self.panel.maneuver_form
+        self.assertFalse(form.isRowVisible(self.panel.loop_shape))
+        self.assertTrue(form.isRowVisible(self.panel.turn_fallback))
+        self.assertTrue(self.panel.turn_fallback.isChecked())
+        self.panel.mode.setCurrentIndex(self.panel.mode.findData("Lazo"))
+        self.assertEqual(self.panel.loop_shape.currentData(), "auto")
+        self.panel.opening.setCurrentIndex(self.panel.opening.findData("passes"))
+        self.assertTrue(form.isRowVisible(self.panel.loop_straight))
+        self.assertTrue(form.isRowVisible(self.panel.loop_entry))
+        self.assertFalse(form.isRowVisible(self.panel.turn_fallback))
+        self.panel.loop_position.setCurrentIndex(self.panel.loop_position.findData(True))
+        self.panel.loop_shape.setCurrentIndex(self.panel.loop_shape.findData("u"))
+        self.assertFalse(form.isRowVisible(self.panel.opening))
+        self.assertFalse(form.isRowVisible(self.panel.loop_entry))
+
+    def test_missing_and_long_turns_are_logged_with_their_reason(self):
+        passages = (Passage("a", Line((Point(0, -150), Point(0, 0))), False),
+                    Passage("b", Line((Point(12, 0), Point(12, -150))), False))
+        header = Line((Point(-200, 0), Point(200, 0)))
+        crs = QgsCoordinateReferenceSystem("EPSG:32721")
+        result = generate(passages, [("cabecera", header)], Settings("Simple", 8, 1, width=12))
+        solved = generate(passages, [("cabecera", header)], Settings("Simple", 8, 1, width=12, turn_fallback=True))
+        with patch("qbotahelp.qgis_io.QgsMessageLog.logMessage") as log:
+            log_result(result, "Sembradora", "Simple", crs)
+            log_result(solved, "Sembradora", "Simple", crs)
+        (message, tag, level), = [call.args for call in log.call_args_list]
+        self.assertEqual(tag, "QBotaHelp")
+        self.assertEqual(level, Qgis.MessageLevel.Warning)
+        for text in ("Salto 1 → 2", "X 0.00, Y 0.00 (EPSG:32721)", "El giro no cabe con estos parámetros", "12.0 m", "16.0 m"):
+            self.assertIn(text, message)
+        layers = publish(result, "Sembradora", "Simple", crs)
+        pending, = next(layer for layer in layers if layer.name() == "Saltos pendientes").getFeatures()
+        self.assertIn("16.0 m", pending["detalle"])
+
+    def test_u_turn_is_published_without_loop_openings(self):
+        passages = (Passage("a", Line((Point(0, -100), Point(0, 0))), False),
+                    Passage("b", Line((Point(30, 0), Point(30, -100))), False))
+        settings = Settings("Lazo", 10, 1, loop_shape="auto", loop_openings=(5, 5), loop_openings_by_headland=True)
+        result = generate(passages, [("c", Line((Point(-50, 0), Point(80, 0))))], settings)
+        layers = publish(result, "Sembradora", "Lazo", QgsCoordinateReferenceSystem("EPSG:32721"))
+        row = next(next(layer.getFeatures()) for layer in layers if layer.name() == "Maniobras")
+        self.assertEqual((row["tipo_salida"], row["tipo_entrada"]), ("U", "U"))
+        self.assertTrue(QgsVariantUtils.isNull(row["izq_pedida_m"]))
 
     def test_loop_publishes_the_cut_without_evaluating_coverage(self):
         header = self.layer("Cabecera", "LineString", "LINESTRING (-40 0,65 0)")

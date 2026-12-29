@@ -1,7 +1,7 @@
 [general]
 name=QBotaHelp
 description=Plan routes for agricultural machinery and generate headland turns between field passes.
-version=0.2.47
+version=0.2.48
 qgisMinimumVersion=4.2
 author=Maicon Marcarini
 email=maicon_jhoniml@outlook.com
@@ -15,7 +15,11 @@ repository=https://github.com/MaiconJ97/QBotaHelp
 category=Vector
 icon=icon.png
 experimental=True
-changelog=0.2.47 - Opens in BOTA mode and moves the turn shape, setback and openings of Bulb loop mode to an Advanced section.
+changelog=0.2.48 - Fixes coverage gaps that BOTA mode left on long routes, where the search stopped before trying every turn.
+    Applies the travel limit to the straights before and after a turn, and lets a turn leave the limit if its headland does.
+    Applies the minimum setback A to turns that follow the headland, and warns about straights that follow a bend.
+    Hidden Bulb loop options no longer affect Simple turns. Manual connections offer Simple turn and BOTA.
+    0.2.47 - Opens in BOTA mode and moves the turn shape, setback and openings of Bulb loop mode to an Advanced section.
     0.2.46 - Adds U-turns that follow the headland to Bulb loop mode, with an optional straight before and after the turn.
     Simple can use a U-turn or a loop where its own turn does not fit. Pending turns are explained in the QGIS log and long setbacks get their own layer.
     Vertex adjustment merges short headland segments within 5 cm, and closed headlands are rejected with a notice.
@@ -28,4 +32,4 @@ changelog=0.2.47 - Opens in BOTA mode and moves the turn shape, setback and open
     0.2.39 - Adds buttons to switch between parameter diagrams in the help window.
     0.2.38 - Adds parameter diagrams for Shared, BOTA3, and BOTAFILLET settings in Spanish and Brazilian Portuguese.
     0.2.37 - Fixes missed Simple turns at acute angles by extending the tangency search.
-    0.2.36 - First stable release for the QGIS Plugin Repository.
+    0.2.36 - First release for the QGIS Plugin Repository.

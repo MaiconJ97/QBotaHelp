@@ -218,12 +218,23 @@ TRANSLATIONS = {
     "Radio de entrada en la cabecera (m)": "Headland entry radius (m)",
     "Radio de salida de la cabecera (m)": "Headland exit radius (m)",
     "Radio de giro en el empalme (m)": "Connection radius (m)",
-    "Radio de concordancia de BOTA3 (m)": "BOTA3 fillet radius (m)",
-    "En BOTAFILLET ajusta el empalme. En BOTA3 ajusta el arco principal.":
-        "Sets the connection radius for BOTAFILLET and the main arc radius for BOTA3.",
+    "Giro simple": "Simple turn",
+    "Radio de concordancia de BOTA (m)": "BOTA fillet radius (m)",
+    "En Giro simple ajusta el empalme. En BOTA ajusta el arco principal.":
+        "Sets the connection radius for Simple turn and the main arc radius for BOTA.",
     "{error} Abre Configurar parámetros para ajustarlos.": "{error} Open Configure parameters to change these values.",
     "Calculando el recorrido…": "Calculating route…",
     "Cancelando el cálculo…": "Cancelling calculation…",
+    "El giro recortaría menos que el recorte mínimo A":
+        "The turn would cut less than the minimum setback A",
+    "Error interno ({name}). Consulta el registro de QGIS, pestaña QBotaHelp.":
+        "Internal error ({name}). See the QGIS log, QBotaHelp tab.",
+    "{context} · Salto {first} → {last}: la recta antes o después del giro sigue una curva de la pasada.":
+        "{context} · Transition {first} → {last}: the straight before or after the turn follows a bend in the pass.",
+    "Rectas sobre un tramo curvo de la pasada: {count}. Consulta el registro de QGIS.":
+        "Straights on a curved part of the pass: {count}. See the QGIS log.",
+    "Aviso: hay arcos con una distancia máxima menor que la mínima entre vértices. En ellos se aplica la máxima.":
+        "Warning: some arcs have a maximum spacing below the minimum between vertices. The maximum applies to them.",
     "Cálculo cancelado.": "Calculation cancelled.",
     "pasada": "pass",
     "pasadas": "passes",

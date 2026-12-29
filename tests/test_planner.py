@@ -31,6 +31,7 @@ from qbotahelp.planner import (
     TurnOverride,
     _candidates,
     _free_arm,
+    _neighbor_loss,
     as_geometry,
     generate,
     manual_connection,
@@ -631,10 +632,62 @@ class PlannerTest(unittest.TestCase):
 
     def test_limit_rejects_turn_without_losing_passes(self):
         result = generate([Passage("1", self.a, True), Passage("2", self.b)], [self.top],
-                          self.simple, boundary=rectangle(-100, -200, 200, -5))
+                          self.simple, boundary=rectangle(15, -200, 200, 0))
+        self.assertEqual(result.reasons, ("",))
+        # The headland is inside, but the arc joining the first pass leaves through the notch.
+        notched = rectangle(-100, -200, 200, 0).difference(rectangle(1, -5, 4, -1))
+        result = generate([Passage("1", self.a, True), Passage("2", self.b)], [self.top], self.simple, boundary=notched)
         self.assertEqual(result.reasons, ("fuera_del_limite",))
         self.assertEqual(result.geometries[0][-1], self.a.points[0])
         self.assertEqual(result.geometries[1][0], self.b.points[0])
+
+    def test_turn_may_leave_the_limit_with_its_headland(self):
+        limit = rectangle(-100, -200, 200, -5)
+        passages = [Passage("1", self.a, True), Passage("2", self.b)]
+        seeding = Settings("Lazo", 8, 1, width=6, loop_on_headland=True, loop_straight=5)
+        cases = (self.simple, replace(self.bota, width=20), *(replace(seeding, loop_shape=shape) for shape in ("auto", "u", "loop")),
+                 replace(seeding, loop_on_headland=False, loop_shape="auto"))
+        for settings in cases:
+            with self.subTest(mode=settings.mode, shape=settings.loop_shape, on_headland=settings.loop_on_headland):
+                self.assertEqual(generate(passages, [self.top], settings, boundary=limit).reasons, ("",))
+        manual_connection(self.top[1], Point(-80, 0), self.a, Point(0, -80), self.simple, JunctionOverride(), False,
+                          boundary=limit)
+
+    def test_straights_respect_the_limit_when_the_headland_is_inside(self):
+        passages = [Passage("1", self.a, True), Passage("2", self.b)]
+        limit = rectangle(-100, -12, 200, 0)
+        for shape in ("auto", "u"):
+            settings = Settings("Lazo", 8, 1, width=6, loop_on_headland=True, loop_shape=shape)
+            with self.subTest(shape=shape):
+                self.assertEqual(generate(passages, [self.top], settings, boundary=limit).reasons, ("",))
+                result = generate(passages, [self.top], replace(settings, loop_straight=15), boundary=limit)
+                self.assertEqual(result.reasons, ("fuera_del_limite",))
+
+    def test_minimum_cut_applies_to_every_turn_on_the_headland(self):
+        passages = [Passage("1", self.a, True), Passage("2", self.b)]
+        for shape in ("auto", "u", "loop"):
+            settings = Settings("Lazo", 8, 1, width=6, loop_on_headland=True, loop_shape=shape, loop_cut=30)
+            with self.subTest(shape=shape):
+                turn, = generate(passages, [self.top], settings).maneuvers
+                if turn is not None:
+                    self.assertGreaterEqual(min(turn.from_trim, turn.to_trim), 30 - 1e-6)
+
+    def test_loop_options_do_not_change_simple_turns(self):
+        near = line((6, 0), (6, -150))
+        passages = [Passage("1", self.a, True), Passage("2", near)]
+        plain = Settings("Simple", 8, 1, width=6, turn_fallback=True)
+        hidden = replace(plain, loop_cut=25, loop_openings=(10, 10), loop_openings_from_passes=True, loop_straight=9)
+        expected, actual = (generate(passages, [self.top], settings) for settings in (plain, hidden))
+        self.assertIsNotNone(expected.maneuvers[0].loop)
+        self.assertEqual(actual.maneuvers[0].points, expected.maneuvers[0].points)
+        self.assertEqual(hidden.long_cut, plain.long_cut)
+
+    def test_straight_over_a_bend_is_reported(self):
+        settings = Settings("Lazo", 8, 1, width=6, loop_on_headland=True, loop_shape="auto", loop_straight=15)
+        bent = line((0, 0), (0, -16), (-20, -22), (-40, -300))
+        for first, expected in ((bent, (0,)), (self.a, ())):
+            result = generate([Passage("1", first, True), Passage("2", self.b)], [self.top], settings)
+            self.assertEqual((result.reasons, result.bent_straights), (("",), expected))
 
     def test_simple_arc_is_tangent_and_uses_the_machine_radius(self):
         guide = line((0, 0), (0, -20), (5, -100))
@@ -1199,6 +1252,32 @@ class PlannerTest(unittest.TestCase):
         self.assertTrue(region.contains(rectangle(119, -26, 121, -24)))
         self.assertFalse(region.intersects(rectangle(-15, -17, 135, 17)))
         self.assertFalse(region.intersects(rectangle(0, -140, 120, -120)))
+
+    def test_bota_search_grows_with_the_route(self):
+        # Oblique headlands leave a gap at every turn unless a BOTA closes it.
+        slope = 1.2
+        headers = [("top", line((-300, -300 * slope), (600, 600 * slope))),
+                   ("bottom", line((-300, -300 * slope - 400), (600, 600 * slope - 400)))]
+        passages = [Passage(str(i), line((30 * i, 30 * i * slope), (30 * i, 30 * i * slope - 400)), i % 2 == 0)
+                    for i in range(7)]
+        settings = replace(self.bota, width=30, fillet_min=10, fillet_max=30, vertex_spacing=1.5)
+        with patch("qbotahelp.planner.EVALUATION_LIMIT", 1):
+            result = generate(passages, headers, settings)
+            with patch("qbotahelp.planner.EVALUATIONS_PER_TURN", 0):
+                starved = generate(passages, headers, settings)
+        self.assertGreater(starved.remaining_area, 10)
+        self.assertLess(result.remaining_area, 0.5)
+
+    def test_neighbor_loss_measures_what_a_shorter_shared_pass_uncovers(self):
+        passages = (Passage("1", self.a, True), Passage("2", self.b), Passage("3", self.c))
+        result = generate(passages, (self.top, self.bottom), self.bota)
+        first, second = result.maneuvers
+        lines = [Line(p.line.points[::-1]) if backwards else p.line for p, backwards in zip(passages, result.orientations)]
+        area = as_geometry(lines[1].slice(100, 130)).buffer(5, 8)
+        regions = [((), QgsGeometry()), ((area,), area)]
+        self.assertEqual(_neighbor_loss(0, first, lines, [first, second], regions, 36.578), 0)
+        shorter = replace(first, to_trim=125)
+        self.assertGreater(_neighbor_loss(0, shorter, lines, [first, second], regions, 36.578), 50)
 
     def test_bota_keeps_the_angular_fillet_if_the_gap_cannot_be_closed(self):
         header = ("head", line((-200, 0), (340, 0)))

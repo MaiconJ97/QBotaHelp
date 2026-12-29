@@ -451,7 +451,11 @@ class Panel(QDockWidget):
             save_profiles(dialog.profiles)
             self.profiles = dialog.profiles
             self._update_machines()
-            self.status.setText(tr("Perfil guardado: {name}.", name=self.profiles.active))
+            message = tr("Perfil guardado: {name}.", name=self.profiles.active)
+            if self.settings.has_conflicting_spacing:
+                message += " " + tr("Aviso: hay arcos con una distancia máxima menor que la mínima entre vértices. "
+                                    "En ellos se aplica la máxima.")
+            self.status.setText(message)
             self.refresh()
 
     def _crs(self):
@@ -963,13 +967,13 @@ class Panel(QDockWidget):
         layout.addWidget(QLabel(label))
         form = QFormLayout()
         kind = QComboBox()
-        for display, key in (("Automático", "auto"), ("BOTAFILLET", "fillet"), ("BOTA3", "bota3")):
+        for display, key in (("Automático", "auto"), ("Giro simple", "fillet"), ("BOTA", "bota3")):
             kind.addItem(tr(display), key)
         kind.setCurrentIndex(kind.findData(current.kind))
         initial = current.bota_radius if current.kind == "bota3" else current.botafillet_radius
         radius = number_field(initial or 0)
         radius.setSpecialValueText(tr("Automático"))
-        radius.setToolTip(tr("En BOTAFILLET ajusta el empalme. En BOTA3 ajusta el arco principal."))
+        radius.setToolTip(tr("En Giro simple ajusta el empalme. En BOTA ajusta el arco principal."))
         fillet = number_field((current.radius or 0) if current.kind == "bota3" else 0)
         fillet.setSpecialValueText(tr("Automático"))
 
@@ -978,7 +982,7 @@ class Panel(QDockWidget):
 
         form.addRow(tr("Tipo"), kind)
         form.addRow(tr(radius_label), radius)
-        form.addRow(tr("Radio de concordancia de BOTA3 (m)"), fillet)
+        form.addRow(tr("Radio de concordancia de BOTA (m)"), fillet)
         kind.currentIndexChanged.connect(sync_fillet)
         sync_fillet()
         layout.addLayout(form)
@@ -1094,6 +1098,9 @@ class Panel(QDockWidget):
         if result.long_cuts:
             message += " " + tr("Giros con recorte largo: {count}. Consulta la capa Recortes largos.",
                                 count=len(result.long_cuts))
+        if result.bent_straights:
+            message += " " + tr("Rectas sobre un tramo curvo de la pasada: {count}. Consulta el registro de QGIS.",
+                                count=len(result.bent_straights))
         vertex_warnings = sum(bool(turn and turn.vertex_reasons) for turn in result.maneuvers)
         if vertex_warnings:
             message += " " + tr("Maniobras con excepciones de vértices ({count}). Consulta la capa Maniobras.",

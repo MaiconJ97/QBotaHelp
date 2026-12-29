@@ -14,7 +14,7 @@ Marca las pasadas y las cabeceras en el mapa. QBotaHelp genera un recorrido edit
 | **BOTA · Buscar cobertura total** | Busca cubrir el 100 % de la zona de cada giro. Prueba BOTAFILLET primero y recurre a BOTA3 si hace falta. El resultado muestra los huecos que quedan. |
 | **Lazo-Lámpara** | Desplaza el giro hacia un lado y lo empalma por tangencia con las pasadas. En **Sobre la cabecera**, coloca el círculo primero y busca por separado cada empalme. Puedes ajustar las aberturas al entrar y al salir de la cabecera, o partir de los extremos de las pasadas. En **Avanzado → Forma del giro** puedes elegir la U, el lazo o la opción automática, que usa la U cuando cabe entre las pasadas. También puedes agregar una recta antes y después del giro para alinear la sembradora. Sobre la cabecera busca el menor recorte posible, y la U entra tangente a la cabecera y sigue su trazado. |
 
-**QBotaHelp manual** conecta una sola pasada con la cabecera mediante BOTAFILLET o BOTA3.
+**QBotaHelp manual** conecta una sola pasada con la cabecera mediante **Giro simple** (`BOTAFILLET`) o **BOTA** (`BOTA3`).
 
 ### Perfiles incluidos
 
@@ -38,7 +38,7 @@ Abre el selector con la bandera en **Preferencias** para elegir español, portug
 4. Revisa la numeración y el sentido propuesto. Usa **Marcar inicio** para elegir el extremo inicial.
 5. Elige el perfil de máquina y el modo. Pulsa **Generar recorrido**.
 
-En **Ajustar empalmes**, puedes elegir el radio de entrada y el de salida de la cabecera para el giro seleccionado. En BOTAFILLET es el radio del empalme. En BOTA3 es el radio del arco principal, y la concordancia tiene su propio campo.
+En **Ajustar empalmes**, puedes elegir el radio de entrada y el de salida de la cabecera para el giro seleccionado. En **Giro simple** (`BOTAFILLET`) es el radio del empalme. En **BOTA** (`BOTA3`) es el radio del arco principal, y la concordancia tiene su propio campo.
 
 QGIS agrupa el recorrido editable, las pasadas numeradas y las maniobras en capas temporales. Si falta una cabecera común o el giro no cabe, QBotaHelp registra el motivo en **Saltos pendientes** y continúa desde la siguiente pasada. Para conservar las capas, expórtalas a un GeoPackage.
 
@@ -50,4 +50,4 @@ Consulta [agent.md](agent.md) para conocer la estructura del código, las prueba
 
 QBotaHelp se distribuye bajo la licencia MIT. [Licencia de QBotaHelp](LICENSE)
 
-Los métodos BOTAFILLET y BOTA3 se adaptaron de BotaHelp. El paquete conserva el aviso MIT del proyecto original. [Aviso de licencia de BotaHelp](qbotahelp/BOTAHELP-LICENSE.txt)
+Los métodos `BOTAFILLET` y `BOTA3` provienen de BotaHelp, el proyecto original para AutoCAD y Civil 3D. En las opciones de empalme de QBotaHelp aparecen como **Giro simple** y **BOTA**. El paquete conserva el aviso MIT del proyecto original. [Aviso de licencia de BotaHelp](qbotahelp/BOTAHELP-LICENSE.txt)

@@ -40,11 +40,9 @@ from qbotahelp.planner import Passage, Settings, generate
 from qbotahelp.preferences import PreferencesDialog
 from qbotahelp.profiles import (
     CASE_IH,
-    DEFAULT_MACHINE,
     DEFAULT_SETTINGS,
     JOHN_DEERE,
     JOHN_DEERE_30,
-    LEGACY_BANDS_KEY,
     PROFILE_KEY,
     MachineProfiles,
     read_profiles,
@@ -52,6 +50,8 @@ from qbotahelp.profiles import (
 )
 from qbotahelp.qgis_io import GenerationTask, log_result, publish
 from qbotahelp.turns import FilletBand
+
+TEST_MACHINE = "Máquina de prueba"
 
 
 class TestInterface:
@@ -101,7 +101,7 @@ class PluginTest(unittest.TestCase):
                                 side_effect=lambda: QgsSettings(self.profile_ini, QSettings.Format.IniFormat)))
         self.enterContext(patch("qbotahelp.i18n.QgsSettings",
                                 side_effect=lambda: QgsSettings(self.profile_ini, QSettings.Format.IniFormat)))
-        save_profiles(MachineProfiles(DEFAULT_MACHINE, {DEFAULT_MACHINE: DEFAULT_SETTINGS, **read_profiles().machines}))
+        save_profiles(MachineProfiles(TEST_MACHINE, {TEST_MACHINE: DEFAULT_SETTINGS, **read_profiles().machines}))
         self.project = QgsProject.instance()
         self.project.setCrs(QgsCoordinateReferenceSystem("EPSG:32721"))
         self.iface = TestInterface()
@@ -217,8 +217,23 @@ class PluginTest(unittest.TestCase):
         with (patch("qbotahelp.qgis_io.generate", side_effect=KeyError("dato")),
               patch("qbotahelp.qgis_io.QgsMessageLog") as log):
             self.assertFalse(task.run())
-        self.assertEqual(task.error, "'dato'")
+        self.assertEqual(task.error, "Error interno (KeyError). Consulta el registro de QGIS, pestaña QBotaHelp.")
         self.assertIn("Traceback", log.logMessage.call_args.args[0])
+
+    def test_failure_without_a_message_is_not_reported_as_cancelled(self):
+        for failure, expected in ((AssertionError(), "Error interno (AssertionError)"), (ValueError("Dato"), "Dato")):
+            with self.subTest(failure=failure):
+                task = GenerationTask((), (), DEFAULT_SETTINGS, None, None, None)
+                with patch("qbotahelp.qgis_io.generate", side_effect=failure), patch("qbotahelp.qgis_io.QgsMessageLog"):
+                    task.run()
+                self.assertTrue(task.error.startswith(expected))
+
+    def test_saving_a_profile_warns_about_arcs_below_the_minimum_spacing(self):
+        self.configure(minimum=10, minimum_vertex_spacing=0.4, bota_turn_vertex_spacing=0.3)
+        self.assertEqual(read_profiles().settings.bota_turn_vertex_spacing, 0.3)
+        self.assertIn("Aviso: hay arcos", self.panel.status.text())
+        self.configure(bota_turn_vertex_spacing=0.4)
+        self.assertNotIn("Aviso", self.panel.status.text())
 
     def test_generic_layer_picks_separate_passes_even_after_rename(self):
         headers = self.layer("CABECERA", "LineString", "LINESTRING (-20 0,100 0)")
@@ -615,6 +630,17 @@ class PluginTest(unittest.TestCase):
         vertices = feature.geometry().asPolyline()
         self.assertEqual((vertices[0].x(), vertices[-1].y()), (-100, -150))
         self.assertEqual(self.panel.references, selection)
+
+        for editing in (False, True):
+            if editing:
+                self.assertTrue(layer.startEditing())
+            self.plugin.manual_action.trigger()
+            self.click(-60, 0)
+            QTimer.singleShot(0, choose_fillet)
+            QTest.mouseClick(self.canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        self.assertEqual(self.results()["QBotaHelp · Empalmes manuales"].id(), layer.id())
+        self.assertEqual(layer.featureCount(), 3)
+        layer.rollBack()
         self.assertEqual(guides.featureCount(), 2)
 
     def test_dialog_applies_two_radii_and_preserves_the_previous_result(self):
@@ -671,10 +697,12 @@ class PluginTest(unittest.TestCase):
         flag = next(action for action in self.panel.language_button.menu().actions() if action.data() == "pt_BR")
         flag.trigger()
         visible_labels = []
+        kinds = []
 
         def edit_dialog():
             dialog = QApplication.activeModalWidget()
             departure, arrival = dialog.findChildren(QComboBox)
+            kinds.extend(departure.itemText(index) for index in range(departure.count()))
             departure.setCurrentIndex(departure.findData("bota3"))
             arrival.setCurrentIndex(arrival.findData("fillet"))
             visible_labels.extend(label.text() for label in dialog.findChildren(QLabel) if label.isVisible())
@@ -688,9 +716,10 @@ class PluginTest(unittest.TestCase):
         self.panel.adjust_button.click()
         self.wait_for_result()
 
+        self.assertEqual(kinds, ["Automático", "Manobra simples", "BOTA"])
         self.assertIn("Raio de entrada na cabeceira (m)", visible_labels)
         self.assertIn("Raio de saída da cabeceira (m)", visible_labels)
-        self.assertEqual(visible_labels.count("Raio de concordância do BOTA3 (m)"), 1)
+        self.assertEqual(visible_labels.count("Raio de concordância do BOTA (m)"), 1)
         feature, = self.results()["Manobras"].getFeatures()
         self.assertEqual((feature["tipo_salida"], feature["radio_fijo"], feature["concord_salida_m"]),
                          ("BOTA3", 14, 25))
@@ -715,13 +744,13 @@ class PluginTest(unittest.TestCase):
             dialog.fields["minimum_vertex_spacing"].setValue(0.4)
             dialog.fillet_bands.table.cellWidget(1, 2).setValue(18)
             dialog.fillet_bands.table.cellWidget(1, 3).setValue(0.3)
-            dialog.machine_combo.setCurrentText(DEFAULT_MACHINE)
+            dialog.machine_combo.setCurrentText(TEST_MACHINE)
             dialog.accept()
 
         QTimer.singleShot(0, edit_dialog)
         self.panel.settings_button.click()
         saved = read_profiles()
-        self.assertEqual(saved.active, DEFAULT_MACHINE)
+        self.assertEqual(saved.active, TEST_MACHINE)
         self.assertEqual(saved.settings.fillet_bands[1], FilletBand(90, 120, 16))
         self.assertEqual(saved.settings.width, 36.578)
         self.assertEqual(saved.settings.bota_turn_vertex_spacing, 0.6)
@@ -773,19 +802,15 @@ class PluginTest(unittest.TestCase):
             self.assertLess(actual.distance(expected), 1e-7)
         groups = self.project.layerTreeRoot().findGroups()
         self.assertEqual({group.customProperty("iturn/machine") for group in groups},
-                         {DEFAULT_MACHINE, "Pulverizadora"})
+                         {TEST_MACHINE, "Pulverizadora"})
 
-    def test_legacy_botafillet_bands_are_loaded_into_the_default_machine(self):
+    def test_new_installation_only_has_the_included_machines(self):
         settings = QgsSettings(self.profile_ini, QSettings.Format.IniFormat)
         settings.remove(PROFILE_KEY)
-        settings.setValue(LEGACY_BANDS_KEY, "[[90, 120, 16]]")
         settings.sync()
-
         profiles = read_profiles()
-        self.assertEqual(profiles.active, DEFAULT_MACHINE)
-        self.assertEqual(profiles.settings.fillet_bands, (FilletBand(90, 120, 16),))
-        self.assertEqual((profiles.settings.bota_turn_vertex_spacing, profiles.settings.bota_fillet_vertex_spacing),
-                         (0, 0))
+        self.assertEqual(profiles.active, CASE_IH)
+        self.assertEqual(set(profiles.machines), {CASE_IH, JOHN_DEERE, JOHN_DEERE_30})
 
     def test_machine_presets_are_available_in_the_panel(self):
         cases = ((JOHN_DEERE, 36.576, 0.5, 0.7, (0.7, 1, 1.2, 1.5)),
@@ -938,6 +963,6 @@ class PluginTest(unittest.TestCase):
         self.wait_for_result()
         self.assertTrue(previous_ids.issubset(self.project.mapLayers()))
         groups = self.project.layerTreeRoot().findGroups()
-        self.assertIn("QBotaHelp · Máquina 1 · BOTA (2)", [group.name() for group in groups])
+        self.assertIn("QBotaHelp · Máquina de prueba · BOTA (2)", [group.name() for group in groups])
         self.assertEqual(guides.featureCount(), 2)
         self.assertEqual(headers.featureCount(), 1)

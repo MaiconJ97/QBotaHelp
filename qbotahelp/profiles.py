@@ -10,8 +10,6 @@ from .turns import FilletBand, validate_fillet_bands
 
 # These storage keys also cover machine profiles saved by earlier versions.
 PROFILE_KEY = "iturn/machines"
-LEGACY_BANDS_KEY = "iturn/botafillet/bands"
-DEFAULT_MACHINE = "Máquina 1"
 DEFAULT_SETTINGS = Settings("Simple", 0, 1, fillet_min=30, fillet_max=30)
 JOHN_DEERE = "PV John Deere 36,576M"
 JOHN_DEERE_30 = "PV John Deere 30M"
@@ -101,13 +99,7 @@ def read_profiles():
             return MachineProfiles(active, machines)
     except (AttributeError, KeyError, TypeError, ValueError):
         pass
-    try:
-        rows = json.loads(settings.value(LEGACY_BANDS_KEY, "", type=str))
-        bands = validate_fillet_bands(FilletBand(*row) for row in rows)
-    except (TypeError, ValueError):
-        return MachineProfiles(CASE_IH, MACHINE_PRESETS.copy())
-    default = replace(DEFAULT_SETTINGS, fillet_bands=bands)
-    return MachineProfiles(DEFAULT_MACHINE, _with_machine_presets({DEFAULT_MACHINE: default}))
+    return MachineProfiles(CASE_IH, MACHINE_PRESETS.copy())
 
 
 def save_profiles(profiles):

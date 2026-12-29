@@ -49,6 +49,7 @@ REASONS = {
     "cruza_pasada": "El giro cruza una de las dos pasadas",
     "cruza_cabecera": "El giro cruza otra cabecera seleccionada",
     "u_inviable": "La U no cabe entre estas pasadas. Salta pasadas o usa Lazo-Lámpara",
+    "recorte_menor": "El giro recortaría menos que el recorte mínimo A",
     "recorte_lazo": "El recorte del lazo agota una de las pasadas",
     "cabecera_sin_espacio": "El redondeo de la cabecera no cabe con el radio mínimo y la tolerancia configurados",
     "ajuste_inviable": "El tipo o radio elegido para el empalme no cabe",
@@ -329,7 +330,9 @@ class GenerationTask(QgsTask):
         except Cancelled:
             return False
         except Exception as error:  # noqa: BLE001 - Python exceptions cannot escape a QgsTask.
-            self.error = str(error)
+            # Only ValueError carries a message written for the user.
+            self.error = (str(error) if isinstance(error, ValueError) else "") or tr(
+                "Error interno ({name}). Consulta el registro de QGIS, pestaña QBotaHelp.", name=type(error).__name__)
             QgsMessageLog.logMessage(format_exc(), "QBotaHelp", Qgis.MessageLevel.Critical)
             return False
 
@@ -489,6 +492,11 @@ def log_result(result, machine, mode, crs):
             "{first} y {arrival:.1f} m en la pasada {last}.",
             context=context, first=index + 1, last=index + 2, departure=turn.from_trim, arrival=turn.to_trim,
         ), "QBotaHelp", Qgis.MessageLevel.Info)
+    for index in result.bent_straights:
+        QgsMessageLog.logMessage(tr(
+            "{context} · Salto {first} → {last}: la recta antes o después del giro sigue una curva de la pasada.",
+            context=context, first=index + 1, last=index + 2,
+        ), "QBotaHelp", Qgis.MessageLevel.Warning)
 
 
 def publish(result, machine, mode, crs):

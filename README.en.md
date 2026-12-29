@@ -14,7 +14,7 @@ Mark the field passes and headlands on the map. QBotaHelp draws an editable rout
 | **BOTA · Aim for full coverage** | Aims to cover the entire turn area. It tries BOTAFILLET first, uses BOTA3 when needed, and reports any remaining gaps. |
 | **Bulb loop** | Offsets the turn to one side and joins the passes tangentially. Set the opening on each side and choose whether the loop touches the headland or starts at the ends of the passes. Under **Advanced → Turn shape**, choose a U-turn, the loop or the automatic option, which uses the U-turn when it fits between the passes. You can also add a straight before and after the turn to align the seeder. On the headland it looks for the shortest possible setback, and the U-turn joins the headland tangentially and follows it. |
 
-**Manual connection** connects one pass to a headland using BOTAFILLET or BOTA3. Under **Preferences**, you can save separate machine profiles with their radii, working widths, and maximum spacing between vertices.
+**Manual connection** connects one pass to a headland using **Simple turn** (`BOTAFILLET`) or **BOTA** (`BOTA3`). Under **Preferences**, you can save separate machine profiles with their radii, working widths, and maximum spacing between vertices.
 
 ### Included machine profiles
 
@@ -54,4 +54,4 @@ See the developer notes in Spanish for the code structure, tests using QGIS Pyth
 
 QBotaHelp is distributed under the MIT License. [QBotaHelp license](LICENSE)
 
-QBotaHelp adapts the BOTAFILLET and BOTA3 methods from BotaHelp. The package includes the original project's MIT notice. [BotaHelp license notice](qbotahelp/BOTAHELP-LICENSE.txt)
+The `BOTAFILLET` and `BOTA3` methods come from BotaHelp, the original project for AutoCAD and Civil 3D. The connection options in QBotaHelp call them **Simple turn** and **BOTA**. The package includes the original project's MIT notice. [BotaHelp license notice](qbotahelp/BOTAHELP-LICENSE.txt)

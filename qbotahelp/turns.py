@@ -102,11 +102,6 @@ def botafillet_band(angle, bands):
     return None
 
 
-def botafillet_radius(angle, minimum, bands=DEFAULT_FILLET_BANDS):
-    band = botafillet_band(angle, bands)
-    return max(minimum, band.radius) if band else minimum
-
-
 def _crosses_arm(arc, arm, start, end):
     overlap = arc.intersection(arm)
     if overlap.lastError():

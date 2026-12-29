@@ -14,7 +14,7 @@ Marque as passadas e as cabeceiras no mapa. O QBotaHelp traça um percurso edit�
 | **BOTA · Buscar cobertura total** | Busca cobrir toda a área de cada manobra. Testa primeiro o BOTAFILLET e usa o BOTA3 quando necessário. O resultado mostra as falhas de cobertura restantes.                         |
 | **Laço-Lâmpada**                  | Desloca o giro para um lado e faz a ligação tangente com as passadas. Você pode ajustar a abertura de cada lado e apoiar o laço na cabeceira ou partir das extremidades das linhas. Em **Avançado → Forma da manobra**, escolha o U, o laço ou a opção automática, que usa o U quando ele cabe entre as passadas. Também é possível adicionar uma reta antes e depois da manobra para alinhar a semeadora. Sobre a cabeceira, busca o menor recuo possível, e o U entra tangente à cabeceira e segue o traçado dela. |
 
-Use **Conexão manual** para ligar uma única passada à cabeceira com BOTAFILLET ou BOTA3. Em **Preferências**, você pode salvar perfis separados com os raios, a largura de trabalho e a distância máxima entre vértices de cada máquina.
+Use **Conexão manual** para ligar uma única passada à cabeceira com **Manobra simples** (`BOTAFILLET`) ou **BOTA** (`BOTA3`). Em **Preferências**, você pode salvar perfis separados com os raios, a largura de trabalho e a distância máxima entre vértices de cada máquina.
 
 ### Perfis de máquina incluídos
 
@@ -54,4 +54,4 @@ Consulte a documentação técnica em espanhol para conhecer a estrutura do cód
 
 O QBotaHelp é distribuído sob a licença MIT. [Licença do QBotaHelp](LICENSE)
 
-O QBotaHelp adapta os métodos BOTAFILLET e BOTA3 do BotaHelp. O pacote inclui o aviso MIT do projeto original. [Aviso de licença do BotaHelp](qbotahelp/BOTAHELP-LICENSE.txt)
+Os métodos `BOTAFILLET` e `BOTA3` vêm do BotaHelp, o projeto original para AutoCAD e Civil 3D. Nas opções de conexão do QBotaHelp, eles aparecem como **Manobra simples** e **BOTA**. O pacote inclui o aviso MIT do projeto original. [Aviso de licença do BotaHelp](qbotahelp/BOTAHELP-LICENSE.txt)

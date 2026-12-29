@@ -24,7 +24,7 @@ from .geometry import (
     vertex_spans,
     within_rounded_headland,
 )
-from .headlands import Headlands
+from .headlands import Headlands, Match
 from .loop import (
     HeadlandProfile,
     Loop,
@@ -51,10 +51,17 @@ from .turns import (
 )
 
 AREA_TOLERANCE = 0.01
+# Share of a gap that may remain for a BOTA to count as closing it.
+CLOSED_GAP_SHARE = 0.01
 EVALUATION_LIMIT = 2000
+# The limit grows with the route so that long selections search each turn as thoroughly as short ones.
+EVALUATIONS_PER_TURN = 100
 # Below this angle a headland runs alongside the passes and a turn would cut away most of one.
 PARALLEL_ANGLE = 12.0
 CUT_PRECISION = 0.0001
+DEFAULT_LOOP_CUT = 0.5
+# Sideways deviation from which the straight before or after a turn is reported as bent.
+BENT_STRAIGHT = 0.1
 NO_HEADLAND = {"sin_cabecera", "cabecera_ambigua"}
 
 
@@ -80,7 +87,7 @@ class Settings:
     fillet_max: float | None = None
     vertex_spacing: float = DEFAULT_VERTEX_SPACING
     fillet_bands: tuple[FilletBand, ...] = DEFAULT_FILLET_BANDS
-    loop_cut: float = 0.5
+    loop_cut: float = DEFAULT_LOOP_CUT
     loop_openings: tuple[float, float] | None = None
     loop_on_headland: bool = False
     loop_openings_from_passes: bool = False
@@ -134,8 +141,15 @@ class Settings:
 
     @property
     def long_cut(self):
-        """Cut that deserves a notice, and the room a turn needs beyond the offset between passes."""
-        return max(self.loop_cut, 4 * self.minimum + self.width + sum(self.loop_openings or ()))
+        """Cut that deserves a notice, before adding the openings requested for a loop."""
+        return max(self.loop_cut if self.mode == "Lazo" else 0.0, 4 * self.minimum + self.width)
+
+    @property
+    def has_conflicting_spacing(self):
+        """Tell whether an arc limits its vertex spacing below the shared minimum."""
+        limits = (self.bota_turn_vertex_spacing, self.bota_fillet_vertex_spacing,
+                  *(band.vertex_spacing for band in self.fillet_bands))
+        return any(0 < limit < self.minimum_vertex_spacing for limit in limits)
 
     @property
     def fillet_upper(self):
@@ -308,7 +322,9 @@ class Result:
     a reason code at the same index. ``remaining`` and ``target_area`` describe
     the evaluated coverage regions and are absent when there is nothing to measure.
     ``pending`` explains each missing turn and ``long_cuts`` lists the indexes of
-    turns that shorten a passage by more than ``Settings.long_cut``.
+    turns that shorten a passage by more than ``Settings.long_cut``, plus the openings
+    requested for a loop. ``bent_straights`` lists the turns whose straight before or
+    after follows a bend of the passage.
     """
 
     passes: tuple
@@ -322,6 +338,7 @@ class Result:
     turn_coverage: tuple[TurnCoverage | None, ...] = ()
     pending: tuple[PendingTurn | None, ...] = ()
     long_cuts: tuple[int, ...] = ()
+    bent_straights: tuple[int, ...] = ()
 
     @property
     def remaining_area(self):
@@ -464,6 +481,22 @@ def _within(geometry, limit):
     return outside.length() <= EPS
 
 
+def _turn_limit(match, boundary):
+    """Return the limit that applies to a turn, or None if its own headland already leaves it."""
+    if boundary is None:
+        return None
+    section = match.line.slice(match.departure, match.arrival)
+    if len(section) > 1:
+        headland = as_geometry(section)
+        if _within(headland, boundary):
+            return boundary
+    else:
+        headland = QgsGeometry.fromPointXY(QgsPointXY(section[0].x, section[0].y))
+    # A headland drawn on the edge of the limit is still inside it.
+    return boundary if headland.distance(boundary) <= ARC_TOLERANCE and _within(
+        headland, boundary.buffer(ARC_TOLERANCE, 8)) else None
+
+
 def _swath(points, width):
     return as_geometry(points).buffer(width / 2, 24, Qgis.EndCapStyle.Flat, Qgis.JoinStyle.Round, 2)
 
@@ -525,6 +558,7 @@ def manual_connection(headland, head_pick, guide, guide_pick, settings, override
     override.validate(settings.minimum)
     headland, station, guide = _manual_arms(headland, head_pick, guide, guide_pick, settings.tolerance)
     angle = junction_angle(headland, station, guide)
+    boundary = _turn_limit(Match(headland, station, station, ()), boundary)
     simple = () if override.kind == "bota3" else _fillet_options(headland, station, guide, angle, settings,
                                                                 override.botafillet_radius)
 
@@ -616,7 +650,8 @@ def _pass_offset(origin, destination):
 
 def _cut_limit(origin, destination, settings):
     _, along, angle = _pass_offset(origin, destination)
-    return settings.long_cut + (along if angle >= PARALLEL_ANGLE else 0.0)
+    room = settings.long_cut + sum(settings.loop_openings or ())
+    return room + (along if angle >= PARALLEL_ANGLE else 0.0)
 
 
 def _other_headlands(headlands, match, origin, destination, distance):
@@ -991,13 +1026,16 @@ def _loop_candidates(headlands, origin, destination, settings, boundary, check, 
         section = headland.slice(max(0.0, match.departure - reach), min(headland.length, match.arrival + reach))
         obstacles = (_other_headlands(headlands, match, origin, destination, maximum + 4 * settings.minimum)
                      if settings.loop_on_headland else ())
+        limit = _turn_limit(match, boundary)
         for place in places:
-            found, reason = place(origin, destination, section, settings, boundary, check, obstacles)
+            found, reason = place(origin, destination, section, settings, limit, check, obstacles)
             if found is not None and settings.loop_on_headland and max(found[2:4]) > maximum + EPS:
                 found, reason = None, "recorte_excesivo"
             if found is not None and settings.loop_on_headland and settings.loop_straight:
                 found = _with_pass_straights(found, origin, destination, settings.loop_straight)
                 reason = "" if found else "recorte_lazo"
+                if found and limit is not None and not _within(as_geometry(found[1]), limit):
+                    found, reason = None, "fuera_del_limite"
             if found is not None:
                 break
             attempts.append((names[place], reason))
@@ -1032,6 +1070,23 @@ def _largest_cut(option):
     return max(option.from_trim, option.to_trim)
 
 
+def _has_long_cut(option, settings):
+    straight = settings.loop_straight if settings.mode == "Lazo" else 0.0
+    return _largest_cut(option) > settings.long_cut + sum(option.loop_openings or ()) + straight + EPS
+
+
+def _has_bent_straight(option, lines, length):
+    """Tell whether the end of either passage used as a straight bends sideways."""
+    origin, destination = lines
+    station = origin.length - option.from_trim
+    for points in (origin.slice(station, station + length),
+                   destination.slice(option.to_trim - length, option.to_trim)):
+        axis = points[-1] - points[0]
+        if any(abs((point - points[0]).cross(axis)) > BENT_STRAIGHT * axis.norm() for point in points[1:-1]):
+            return True
+    return False
+
+
 def _simple_with_straights(option, origin, destination, settings):
     arms = (as_geometry(origin.slice(0, origin.length - option.from_trim)),
             as_geometry(destination.slice(option.to_trim, destination.length)))
@@ -1055,12 +1110,21 @@ def _turn_along_headland(headlands, origin, destination, settings, boundary, che
                                    boundary, check)
     if not found:
         return None, reason
+    # The cut A is a minimum for every turn resting on the headland.
+    found = [turn for turn in found if min(turn.from_trim, turn.to_trim) >= settings.loop_cut - EPS]
+    if not found:
+        return None, "recorte_menor"
     matches, _ = headlands.resolve(origin.points[-1], destination.points[0], settings.tolerance)
     obstacles = _other_headlands(headlands, matches[0], origin, destination, 4 * settings.minimum)
     turns = [turn for turn in (_simple_with_straights(option, origin, destination, settings) for option in found)
              if turn is not None and not _crosses(turn.points, obstacles)]
     if not turns:
         return None, "cruza_pasada"
+    limit = _turn_limit(matches[0], boundary)
+    if limit is not None and settings.loop_straight:
+        turns = [turn for turn in turns if _within(as_geometry(turn.points), limit)]
+        if not turns:
+            return None, "fuera_del_limite"
     return min(turns, key=lambda turn: (round(turn.from_trim + turn.to_trim, 1), turn.length)), ""
 
 
@@ -1080,7 +1144,7 @@ def _loop_or_simple(headlands, origin, destination, settings, boundary, check, a
             attempts.append(("Simple", reason))
     options, reason, areas = _loop_candidates(headlands, origin, destination, settings, boundary, check, attempts)
     # A long way around the headland is only worth it if the direct turn cuts away much of a pass.
-    if follow is not None and (not options or _largest_cut(options[0]) > settings.long_cut + settings.loop_straight + EPS):
+    if follow is not None and (not options or _has_long_cut(options[0], settings)):
         return (follow,), "", ()
     if (settings.loop_on_headland and near_parallel and not options
             and reason in {"recorte_excesivo", "recorte_lazo", "lazo_cabecera"}):
@@ -1101,6 +1165,7 @@ def _candidates(headlands, origin, destination, settings, boundary, check, sourc
     smoothed = {}
     fillet_radius = settings.fillet_upper if fillet_radius is None else fillet_radius
     for match in matches:
+        limit = _turn_limit(match, boundary)
         left, right, departure_angle, arrival_angle = _connections(
             match, origin, destination, settings, check, bota_ends, fillet_radius, override, anchor_shift, extra_clearance,
         )
@@ -1109,7 +1174,7 @@ def _candidates(headlands, origin, destination, settings, boundary, check, sourc
             trace = as_geometry(source_turn)
             reference = as_geometry(match.line.slice(match.departure, match.arrival))
             if _within(trace, reference.buffer(settings.tolerance + 0.001, 8)):
-                if boundary is None or _within(trace, boundary):
+                if limit is None or _within(trace, limit):
                     candidates.append(Maneuver(source_turn, 0.0, 0.0, trace.length(),
                                                match.identifiers, None, None, departure_angle, arrival_angle,
                                                source_reused=True))
@@ -1140,7 +1205,7 @@ def _candidates(headlands, origin, destination, settings, boundary, check, sourc
             points = join_points(reversed(first.points), middle, last.points)
             if len(points) < 2:
                 continue
-            if boundary is not None and not _within(as_geometry(points), boundary):
+            if limit is not None and not _within(as_geometry(points), limit):
                 rejected_boundary = True
                 continue
             length = sum((b - a).norm() for a, b in pairwise(points))
@@ -1321,7 +1386,9 @@ def _recover_headland_turn(options_at, lines, index, before, after, settings, ta
     return best, best_areas
 
 
-def _keeps_neighbor_coverage(index, option, lines, choices, regions, width):
+def _neighbor_loss(index, option, lines, choices, regions, width):
+    """Return the area that ``option`` would newly uncover in the turns sharing a passage with it."""
+    loss = 0.0
     for adjacent in (index - 1, index + 1):
         if not 0 <= adjacent < len(choices) or choices[adjacent] is None or regions[adjacent][1].isEmpty():
             continue
@@ -1333,14 +1400,16 @@ def _keeps_neighbor_coverage(index, option, lines, choices, regions, width):
         if revised.area() <= AREA_TOLERANCE:
             continue
         original = _turn_gap(lines, adjacent, choices[adjacent], before, after, region, width)
-        if original.isEmpty():
-            return False
-        new_gap = revised.difference(original)
+        new_gap = revised if original.isEmpty() else revised.difference(original)
         if new_gap.lastError():
             raise ValueError(new_gap.lastError())
         if new_gap.area() > AREA_TOLERANCE:
-            return False
-    return True
+            loss += new_gap.area()
+    return loss
+
+
+def _keeps_neighbor_coverage(index, option, lines, choices, regions, width):
+    return _neighbor_loss(index, option, lines, choices, regions, width) <= AREA_TOLERANCE
 
 
 def _recover_guide_range(options_at, index, ends, lines, choices, turn_areas, regions, settings, target, check):
@@ -1436,16 +1505,21 @@ def _optimize(initial, candidates, regions, complete_turns, lines, settings, che
                 if any(delta < -AREA_TOLERANCE for delta in saved):
                     continue
                 # Keep the angular fillet when a BOTA would only reduce the gap.
-                if any(added and (delta <= AREA_TOLERANCE or left_over > AREA_TOLERANCE)
+                if any(added and (delta <= AREA_TOLERANCE
+                                  or left_over > max(AREA_TOLERANCE, CLOSED_GAP_SHARE * (delta + left_over)))
                        for added, delta, left_over in zip(added_bota, saved, proposed)):
                     continue
                 if (option.bota_count or current.bota_count) and not gap.isEmpty():
                     new_holes = gap.difference(remaining)
                     if new_holes.lastError():
                         raise ValueError(new_holes.lastError())
-                    if new_holes.area() > AREA_TOLERANCE:
+                    if new_holes.area() > max(AREA_TOLERANCE, CLOSED_GAP_SHARE * sum(saved)):
                         continue
                 if any(delta > AREA_TOLERANCE for delta in saved) or better:
+                    # A neighbor may lose less than this turn gains, because later stages can recover it.
+                    loss = _neighbor_loss(index, option, lines, best, regions, settings.width)
+                    if loss > AREA_TOLERANCE and loss >= sum(saved):
+                        continue
                     best[index] = option
                     uncovered = proposed
                     remaining = gap
@@ -1527,7 +1601,7 @@ def _free_arm(arm, path, *, at_start):
 
 def _vertex_rejection(choice, revised, lines, settings, boundary):
     path = as_geometry(revised.points)
-    if boundary is not None and not _within(path, boundary):
+    if boundary is not None and not _within(path, boundary) and _within(as_geometry(choice.points), boundary):
         return "El ajuste sale del límite de circulación"
     origin, destination = lines
     station = origin.length - choice.from_trim
@@ -1650,6 +1724,8 @@ def generate(passages, headers, settings, target=None, boundary=None,
         raise ValueError("Los ajustes por empalme se aplican en Simple y BOTA.")
     if settings.mode == "Lazo":
         target = None
+        if settings.loop_shape == "u":
+            settings = replace(settings, loop_openings=None)
     forced_bota = any(turn.forces_bota for turn in overrides.values())
     settings.validate(forced_bota)
     if not passages:
@@ -1673,7 +1749,7 @@ def generate(passages, headers, settings, target=None, boundary=None,
     source_turns = []
     attempts = [[] for _ in lines[1:]]
     fallback = replace(settings, mode="Lazo", loop_shape="auto", loop_on_headland=True, loop_openings=None,
-                       loop_openings_from_passes=False, loop_straight=0.0)
+                       loop_openings_from_passes=False, loop_straight=0.0, loop_cut=DEFAULT_LOOP_CUT)
 
     def options_at(index, bota_ends=(False, False), fillet_radius=None, anchor_shift=0.0, *, extra_clearance=None):
         origin, destination = lines[index:index + 2]
@@ -1754,9 +1830,10 @@ def generate(passages, headers, settings, target=None, boundary=None,
 
         # A smaller radius can still yield a longer straight without losing coverage.
         regions = _coverage_areas(turn_areas, target)
+        evaluation_limit = max(EVALUATION_LIMIT, EVALUATIONS_PER_TURN * len(choices))
         for stage, radius in enumerate(radii):
             check()
-            if evaluations >= EVALUATION_LIMIT:
+            if evaluations >= evaluation_limit:
                 break
             stage_options = [()] * len(choices)
             stage_areas = turn_areas.copy()
@@ -1797,7 +1874,7 @@ def generate(passages, headers, settings, target=None, boundary=None,
                 break
             if any(stage_options):
                 stage_regions = _coverage_areas(stage_areas, target)
-                available = EVALUATION_LIMIT - evaluations
+                available = evaluation_limit - evaluations
                 budget = max(1, available // (len(radii) - stage))
                 improved, used = _optimize(choices, stage_options, stage_regions, complete_turns, lines, settings,
                                            check, budget)
@@ -1856,9 +1933,12 @@ def generate(passages, headers, settings, target=None, boundary=None,
             tried = [*tried, ("Lazo-Lámpara" if settings.mode == "Lazo" else settings.mode, pending[index])]
         explanations.append(PendingTurn(tuple(dict.fromkeys(tried)), *_pass_offset(*lines[index:index + 2]),
                                         2 * settings.minimum))
-    longest = settings.long_cut + (settings.loop_straight if settings.mode == "Lazo" else 0.0)
     long_cuts = tuple(index for index, choice in enumerate(choices)
-                      if choice is not None and _largest_cut(choice) > longest + EPS)
+                      if choice is not None and _has_long_cut(choice, settings))
+    # At the ends of the passes the straight is a true extension. On the headland it is part of the pass.
+    on_pass = settings.mode == "Lazo" and settings.loop_on_headland and settings.loop_straight > EPS
+    bent_straights = tuple(index for index, choice in enumerate(choices) if on_pass and choice is not None
+                           and _has_bent_straight(choice, lines[index:index + 2], settings.loop_straight))
     progress(100)
     return Result(tuple(passages), directions, geometries, choices, pending, remaining, area, evaluations, coverage,
-                  tuple(explanations), long_cuts)
+                  tuple(explanations), long_cuts, bent_straights)

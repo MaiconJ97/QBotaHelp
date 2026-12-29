@@ -218,13 +218,24 @@ TRANSLATIONS = {
     "Radio de entrada en la cabecera (m)": "Raio de entrada na cabeceira (m)",
     "Radio de salida de la cabecera (m)": "Raio de saída da cabeceira (m)",
     "Radio de giro en el empalme (m)": "Raio de giro na conexão (m)",
-    "Radio de concordancia de BOTA3 (m)": "Raio de concordância do BOTA3 (m)",
-    "En BOTAFILLET ajusta el empalme. En BOTA3 ajusta el arco principal.":
-        "No BOTAFILLET, ajusta o raio da conexão. No BOTA3, ajusta o raio do arco principal.",
+    "Giro simple": "Manobra simples",
+    "Radio de concordancia de BOTA (m)": "Raio de concordância do BOTA (m)",
+    "En Giro simple ajusta el empalme. En BOTA ajusta el arco principal.":
+        "Na Manobra simples, ajusta o raio da conexão. No BOTA, ajusta o raio do arco principal.",
     "{error} Abre Configurar parámetros para ajustarlos.":
         "{error} Abra Configurar parâmetros para corrigir os valores.",
     "Calculando el recorrido…": "Calculando o percurso…",
     "Cancelando el cálculo…": "Cancelando o cálculo…",
+    "El giro recortaría menos que el recorte mínimo A":
+        "A manobra teria um recuo menor que o recuo mínimo A",
+    "Error interno ({name}). Consulta el registro de QGIS, pestaña QBotaHelp.":
+        "Erro interno ({name}). Consulte o registro do QGIS, aba QBotaHelp.",
+    "{context} · Salto {first} → {last}: la recta antes o después del giro sigue una curva de la pasada.":
+        "{context} · Transição {first} → {last}: a reta antes ou depois da manobra segue uma curva da passada.",
+    "Rectas sobre un tramo curvo de la pasada: {count}. Consulta el registro de QGIS.":
+        "Retas sobre um trecho curvo da passada: {count}. Consulte o registro do QGIS.",
+    "Aviso: hay arcos con una distancia máxima menor que la mínima entre vértices. En ellos se aplica la máxima.":
+        "Aviso: há arcos com distância máxima menor que a mínima entre vértices. Neles vale a máxima.",
     "Cálculo cancelado.": "Cálculo cancelado.",
     "pasada": "passada",
     "pasadas": "passadas",

@@ -1,7 +1,7 @@
 [general]
 name=QBotaHelp
 description=Plan routes for agricultural machinery and generate headland turns between field passes.
-version=0.2.48
+version=0.2.46
 qgisMinimumVersion=4.2
 author=Maicon Marcarini
 email=maicon_jhoniml@outlook.com
@@ -14,14 +14,14 @@ tracker=https://github.com/MaiconJ97/QBotaHelp/issues
 repository=https://github.com/MaiconJ97/QBotaHelp
 category=Vector
 icon=icon.png
-experimental=True
-changelog=0.2.48 - Fixes coverage gaps that BOTA mode left on long routes, where the search stopped before trying every turn.
+experimental=False
+changelog=0.2.46 - Fixes coverage gaps that BOTA mode left on long routes, where the search stopped before trying every turn.
+    Opens in BOTA mode and moves the turn shape, setback and openings of Bulb loop mode to an Advanced section.
+    Adds U-turns that follow the headland to Bulb loop mode, with an optional straight before and after the turn.
+    Simple can use a U-turn or a loop where its own turn does not fit. Pending turns are explained in the QGIS log and long setbacks get their own layer.
     Applies the travel limit to the straights before and after a turn, and lets a turn leave the limit if its headland does.
     Applies the minimum setback A to turns that follow the headland, and warns about straights that follow a bend.
     Hidden Bulb loop options no longer affect Simple turns. Manual connections offer Simple turn and BOTA.
-    0.2.47 - Opens in BOTA mode and moves the turn shape, setback and openings of Bulb loop mode to an Advanced section.
-    0.2.46 - Adds U-turns that follow the headland to Bulb loop mode, with an optional straight before and after the turn.
-    Simple can use a U-turn or a loop where its own turn does not fit. Pending turns are explained in the QGIS log and long setbacks get their own layer.
     Vertex adjustment merges short headland segments within 5 cm, and closed headlands are rejected with a notice.
     0.2.45 - Adds English to the language menu and gives the Parameter Help button a red border.
     0.2.44 - Adds clearer dimension lines and arrowheads for vertex spacing in the parameter diagrams.
